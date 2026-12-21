@@ -2,11 +2,8 @@ package claude
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 )
@@ -22,7 +19,7 @@ const (
 var (
 	agentMu       sync.RWMutex
 	selected      = agentClaude
-	selectedModel string // "" = agent CLI's default model
+	selectedModel string // "" = opus for claude, cursor CLI's own default for cursor
 )
 
 // SelectAgent sets the backend CLI by name. Empty or "claude" selects the
@@ -61,11 +58,7 @@ func SelectModel(name string) {
 	agentMu.Unlock()
 }
 
-func currentModel() string {
-	agentMu.RLock()
-	defer agentMu.RUnlock()
-	return selectedModel
-}
+func currentModel() string { return currentSelection().model }
 
 // ModelName returns a short human label for the selected model.
 func ModelName() string {
@@ -76,60 +69,13 @@ func ModelName() string {
 }
 
 // Models lists the selectable model names for the current agent, in
-// display order. The first entry leaves the choice to the CLI. Claude
-// entries are full model IDs so the picker shows the exact version.
+// display order. Claude entries are version-less aliases so the CLI
+// resolves the latest model; opus is first and the default.
 func Models() []string {
 	if currentAgent() == agentCursor {
 		return []string{"default", "sonnet-4.5", "sonnet-4.5-thinking", "opus-4.1", "gpt-5"}
 	}
-	return []string{"default", "claude-opus-4-8", "claude-sonnet-5", "claude-haiku-4-5"}
-}
-
-var (
-	defaultModelOnce sync.Once
-	defaultModelVal  string
-)
-
-// DefaultModel reports which model the claude CLI uses when no --model
-// flag is passed, resolved from the same sources the CLI reads. Empty
-// when undetectable (cursor agent, or nothing configured — the CLI then
-// falls back to its account default).
-func DefaultModel() string {
-	if currentAgent() == agentCursor {
-		return ""
-	}
-	defaultModelOnce.Do(func() { defaultModelVal = resolveDefaultModel() })
-	return defaultModelVal
-}
-
-// resolveDefaultModel mirrors the claude CLI's model resolution order:
-// ANTHROPIC_MODEL env, project .claude/settings, user ~/.claude/settings.
-// ponytail: config files only; shell out to `claude config get model` if
-// this ever misses a source.
-func resolveDefaultModel() string {
-	if m := os.Getenv("ANTHROPIC_MODEL"); m != "" {
-		return m
-	}
-	paths := []string{
-		filepath.Join(".claude", "settings.local.json"),
-		filepath.Join(".claude", "settings.json"),
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		paths = append(paths, filepath.Join(home, ".claude", "settings.json"))
-	}
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var s struct {
-			Model string `json:"model"`
-		}
-		if json.Unmarshal(raw, &s) == nil && s.Model != "" {
-			return s.Model
-		}
-	}
-	return ""
+	return []string{"opus", "fable", "sonnet", "haiku"}
 }
 
 // ModelDesc returns a short human description for a model option, or ""
@@ -137,16 +83,15 @@ func resolveDefaultModel() string {
 func ModelDesc(name string) string {
 	switch name {
 	case "default":
-		if m := DefaultModel(); m != "" {
-			return "CLI default: " + m
-		}
 		return "whatever the " + AgentBinary() + " CLI is configured to use"
-	case "claude-opus-4-8":
-		return "Opus 4.8 — most capable"
-	case "claude-sonnet-5":
-		return "Sonnet 5 — balanced speed/quality"
-	case "claude-haiku-4-5":
-		return "Haiku 4.5 — fastest, cheapest"
+	case "fable":
+		return "latest Fable — most capable"
+	case "opus":
+		return "latest Opus — strong reasoning (default)"
+	case "sonnet":
+		return "latest Sonnet — balanced speed/quality"
+	case "haiku":
+		return "latest Haiku — fastest, cheapest"
 	}
 	return ""
 }
@@ -194,11 +139,71 @@ func BinaryForAgent(name string) string {
 	}
 }
 
-// agentCommand builds the exec command for the selected agent, requesting
+// selection is one agent+model choice.
+type selection struct {
+	agent agentKind
+	model string
+}
+
+func (k agentKind) binary() string {
+	if k == agentCursor {
+		return "cursor-agent"
+	}
+	return "claude"
+}
+
+func (k agentKind) name() string {
+	if k == agentCursor {
+		return "cursor"
+	}
+	return "claude"
+}
+
+type selectionKey struct{}
+
+// PinSelection returns a context that carries the agent and model
+// selected right now. A run started with it keeps that choice even if
+// the user selects something else before or while it runs, which is
+// what lets several reviews with different models share the process.
+func PinSelection(ctx context.Context) context.Context {
+	return context.WithValue(ctx, selectionKey{}, currentSelection())
+}
+
+func currentSelection() selection {
+	agentMu.RLock()
+	defer agentMu.RUnlock()
+	model := selectedModel
+	if model == "" && selected == agentClaude {
+		model = "opus"
+	}
+	return selection{agent: selected, model: model}
+}
+
+// selectionFor returns the choice pinned to ctx, or the current one.
+func selectionFor(ctx context.Context) selection {
+	if s, ok := ctx.Value(selectionKey{}).(selection); ok {
+		return s
+	}
+	return currentSelection()
+}
+
+// SelectionLabel names the agent and model a run started with ctx
+// uses, e.g. "claude · opus".
+func SelectionLabel(ctx context.Context) string {
+	sel := selectionFor(ctx)
+	model := sel.model
+	if model == "" {
+		model = "default"
+	}
+	return sel.agent.name() + " · " + model
+}
+
+// agentCommand builds the exec command for the run's agent, requesting
 // JSON output so the result (and, for claude, usage) can be parsed.
 func agentCommand(ctx context.Context, prompt string) *exec.Cmd {
-	model := currentModel()
-	if currentAgent() == agentCursor {
+	sel := selectionFor(ctx)
+	model := sel.model
+	if sel.agent == agentCursor {
 		// cursor-agent: -p/--print is boolean, prompt is positional,
 		// -f forces headless execution (no tool-approval prompts).
 		args := []string{"-p", "--output-format", "json", "-f"}

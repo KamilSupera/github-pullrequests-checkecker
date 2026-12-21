@@ -17,19 +17,17 @@ const (
 	QueryMentioned
 )
 
-// searchFlags returns the gh-search-prs flag args for this query.
-// Positional query strings ("is:open is:pr author:@me") don't work
-// reliably across gh versions; flag form is the supported path.
-func (q Query) searchFlags() []string {
+// searchString returns the GitHub search qualifiers for this query.
+func (q Query) searchString() string {
 	switch q {
 	case QueryAuthored:
-		return []string{"--author=@me", "--state=open"}
+		return "is:pr is:open author:@me"
 	case QueryReviewRequested:
-		return []string{"--review-requested=@me", "--state=open"}
+		return "is:pr is:open review-requested:@me"
 	case QueryMentioned:
-		return []string{"--mentions=@me", "--state=open"}
+		return "is:pr is:open mentions:@me"
 	}
-	return nil
+	return ""
 }
 
 func (q Query) Label() string {
@@ -54,6 +52,9 @@ type PR struct {
 	UpdatedAt   string `json:"updatedAt"`
 	CreatedAt   string `json:"createdAt"`
 	Repo        string // populated from RepositoryRaw.NameWithOwner
+	// Reviewers is filled by SearchPRs only; PRDetail carries the raw
+	// reviews and review requests instead.
+	Reviewers []PRReviewer `json:"reviewers,omitempty"`
 
 	AuthorRaw struct {
 		Login string `json:"login"`
@@ -143,24 +144,84 @@ func runGH(ctx context.Context, args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
+// searchQuery lists the PRs matching a search string. `gh search prs`
+// cannot return reviewers, so the list goes through GraphQL instead.
+const searchQuery = `query($q: String!) {
+  search(query: $q, type: ISSUE, first: 50) {
+    nodes {
+      ... on PullRequest {
+        number
+        title
+        url
+        createdAt
+        updatedAt
+        author { login }
+        repository { nameWithOwner }
+        reviewRequests(first: 20) {
+          nodes {
+            requestedReviewer {
+              __typename
+              ... on User { login }
+              ... on Bot { login }
+              ... on Mannequin { login }
+              ... on Team { name }
+            }
+          }
+        }
+        reviews(last: 100) {
+          nodes {
+            author { login }
+            state
+          }
+        }
+      }
+    }
+  }
+}`
+
 func SearchPRs(ctx context.Context, q Query) ([]PR, error) {
-	args := []string{"search", "prs"}
-	args = append(args, q.searchFlags()...)
-	args = append(args,
-		"--json", "number,title,url,author,repository,updatedAt,createdAt",
-		"--limit", "50",
+	// Not runGH: its error lists every argument, and the query would
+	// bury the reason. It also drops stdout, which is needed below.
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "gh", "api", "graphql",
+		"-f", "query="+searchQuery,
+		"-f", "q="+q.searchString(),
 	)
-	out, err := runGH(ctx, args...)
-	if err != nil {
-		return nil, err
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+	if runErr != nil {
+		runErr = fmt.Errorf("gh api graphql (search %q): %w (stderr: %s)",
+			q.searchString(), runErr, strings.TrimSpace(stderr.String()))
 	}
-	var prs []PR
-	if err := json.Unmarshal(out, &prs); err != nil {
-		return nil, fmt.Errorf("parse gh search: %w", err)
+
+	var resp struct {
+		Data *struct {
+			Search *struct {
+				Nodes []searchNode `json:"nodes"`
+			} `json:"search"`
+		} `json:"data"`
 	}
-	for i := range prs {
-		prs[i].Author = prs[i].AuthorRaw.Login
-		prs[i].Repo = prs[i].RepositoryRaw.NameWithOwner
+	parseErr := json.Unmarshal(stdout.Bytes(), &resp)
+	hasData := parseErr == nil && resp.Data != nil && resp.Data.Search != nil
+	// gh exits non-zero when the response carries any error, even if
+	// only one PR was unreadable (an organisation the token is not
+	// SAML-authorised for). Keep the PRs GitHub did return.
+	if runErr != nil && !hasData {
+		return nil, runErr
+	}
+	if parseErr != nil {
+		return nil, fmt.Errorf("parse gh search: %w", parseErr)
+	}
+	if !hasData {
+		return nil, nil
+	}
+	prs := make([]PR, 0, len(resp.Data.Search.Nodes))
+	for _, n := range resp.Data.Search.Nodes {
+		if n.URL == "" { // null node: a PR the token may not read
+			continue
+		}
+		prs = append(prs, n.toPR())
 	}
 	return prs, nil
 }

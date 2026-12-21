@@ -36,3 +36,23 @@ func TestRenderUsageLine(t *testing.T) {
 		t.Errorf("expected plural 'calls'")
 	}
 }
+
+// Reviews started with Claude keep spending after the user switches the
+// agent for the next one, so the line must keep showing what was
+// recorded.
+func TestRenderUsageLine_KeepsRecordedCostAfterAgentSwitch(t *testing.T) {
+	t.Cleanup(func() { _ = claude.SelectAgent("claude") })
+	_ = claude.SelectAgent("cursor")
+
+	got := renderUsageLine(claude.Usage{InputTokens: 13802, OutputTokens: 4, CostUSD: 0.0928, Calls: 2})
+	for _, want := range []string{"13.8k in", "$0.0928", "2 calls"} {
+		if !contains(got, want) {
+			t.Errorf("usage line missing %q after switching to cursor; got: %s", want, got)
+		}
+	}
+
+	// Nothing metered at all: the calls-only line stays.
+	if got := renderUsageLine(claude.Usage{Calls: 2}); !contains(got, "tokens n/a (cursor)") {
+		t.Errorf("calls-only line expected, got: %s", got)
+	}
+}

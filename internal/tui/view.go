@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -117,20 +116,40 @@ func (m Model) borderFor(area focusArea) lipgloss.TerminalColor {
 	return borderColor
 }
 
-func (m Model) View() string {
-	paneW, paneH := paneInnerSize(m.termW, m.termH)
+// minBodyRows is the fewest rows the panes can be drawn in: the right
+// column stacks two bordered boxes of at least 4 and 1 content rows.
+const minBodyRows = 9
+
+// chrome renders the header and footer and returns the pane size that
+// fits between them. The footer grows with a status message, the usage
+// line or the filter line, so the pane height is not a function of the
+// terminal size alone. View lays the screen out with this and
+// scrollListIntoView sizes the list window with it, so both agree.
+func (m Model) chrome() (header, footer string, paneW, paneH int) {
+	paneW, paneH = paneInnerSize(m.termW, m.termH)
 
 	// Assemble the chrome first so the body can be sized to whatever room
 	// is actually left. The footer grows when a transient status message
 	// or active filter line is shown; without this the total would exceed
 	// termH and alt-screen would clip the body's bottom border.
-	header := m.renderTabs() + "\n" + m.renderLegend()
-	footer := m.renderFooter()
+	header = m.renderTabs()
+	footer = m.renderFooter()
 	if u := claude.SessionUsage(); u.Calls > 0 {
 		footer = renderUsageLine(u) + "\n" + footer
 	}
+	// One-line notices are clipped to the terminal: a wrapped line would
+	// push the view one row past the screen. One cell goes to the margin.
+	lineW := m.termW - 1
+	if m.termW <= 0 {
+		lineW = 1 << 10 // not sized yet
+	}
+	if len(m.runs) > 0 {
+		running, queued := m.runCounts()
+		queue := fmt.Sprintf("review queue: %d running · %d queued · X cancel all", running, queued)
+		footer = hint.Render(truncate(queue, lineW)) + "\n" + footer
+	}
 	if m.statusMsg != "" {
-		footer = lipgloss.NewStyle().Foreground(colYellow).Render(m.statusMsg) + "\n" + footer
+		footer = lipgloss.NewStyle().Foreground(colYellow).Render(truncate(m.statusMsg, lineW)) + "\n" + footer
 	}
 	if m.filtering || m.filter != "" {
 		footer = m.renderFilterLine() + "\n" + footer
@@ -139,17 +158,44 @@ func (m Model) View() string {
 	// so it lines up with the left pane's content, which starts one cell
 	// past the box border — matching the PR-list column.
 	footer = lipgloss.NewStyle().MarginLeft(1).Render(footer)
+	// The legend is help text: on a short terminal it gives up its rows
+	// (review line first) before the panes lose theirs.
+	legend := strings.Split(m.renderLegend(), "\n")
+	if m.termH > 0 {
+		room := m.termH - lipgloss.Height(header) - lipgloss.Height(footer) - minBodyRows
+		if room < 0 {
+			room = 0
+		}
+		if room < len(legend) {
+			legend = legend[:room]
+		}
+	}
+	if len(legend) > 0 {
+		header += "\n" + strings.Join(legend, "\n")
+	}
 	if avail := m.termH - lipgloss.Height(header) - lipgloss.Height(footer); avail > 0 && paneH+2 > avail {
 		paneH = avail - 2
 		if paneH < 5 {
 			paneH = 5
 		}
 	}
+	return header, footer, paneW, paneH
+}
+
+func (m Model) View() string {
+	header, footer, paneW, paneH := m.chrome()
+
 	// Propagate the (possibly shrunk) height to every body renderer. These
 	// are local mutations on the value receiver, and no-ops when nothing
 	// shrank.
 	m.listH = paneH
+	// The footer can change without a key press (a status message
+	// arriving), so clamp once more for the rows actually rendered.
+	m = m.clampListOffset()
 	m.resultH = paneH
+	// The cursor can land on a result by other routes than j/k (a tab
+	// switch, a reload), so never render from a stale offset.
+	m = m.clampResultOffset()
 	m.diffVP.Height = paneH
 	m.checksVP.Height = paneH
 	m.statsVP.Height = paneH
@@ -240,11 +286,14 @@ func (m Model) renderFooter() string {
 			{"r", "refresh"},
 			{"q", "quit"},
 		}
+		if m.qCancelsReview() {
+			items[len(items)-1].help = "cancel review"
+		}
 		wLabel := "watch:off"
 		if m.watching {
 			wLabel = "watch:on"
 		}
-		items = append(items, kh{"w", wLabel})
+		items = append(items, kh{"w", wLabel}, kh{"S/O", "sort:" + m.sortBy.label()})
 	}
 	var parts []string
 	for _, it := range items {
@@ -356,11 +405,14 @@ func renderUsageLine(u claude.Usage) string {
 	}
 	label := lipgloss.NewStyle().Foreground(colMauve).Render("⛁")
 	sub := lipgloss.NewStyle().Foreground(colSubtext)
-	if !claude.AgentRecordsUsage() {
+	cached := u.CacheReadTokens + u.CacheCreationTokens
+	metered := u.InputTokens+u.OutputTokens+cached > 0 || u.CostUSD > 0
+	if !metered && !claude.AgentRecordsUsage() {
 		// Cursor (and any backend without usage data) — report calls only.
+		// Once something was metered the totals stay, whichever agent is
+		// selected now: reviews started earlier may still be spending.
 		return label + sub.Render(fmt.Sprintf(" %d %s · tokens n/a (%s)", u.Calls, callWord, claude.AgentName()))
 	}
-	cached := u.CacheReadTokens + u.CacheCreationTokens
 	return label + sub.Render(fmt.Sprintf(
 		" %s in · %s out · %s cached · $%.4f · %d %s",
 		fmtTokens(u.InputTokens), fmtTokens(u.OutputTokens), fmtTokens(cached),
@@ -418,18 +470,33 @@ func (m Model) renderTabs() string {
 	return strings.Join(parts, dim.Render(" │ "))
 }
 
-// renderLegend is the one-line key for the list gutter glyphs.
+// renderLegend is the two-line key for the list glyphs: the state
+// gutter of a PR row, then the reviewer marks on the lines under it.
 func (m Model) renderLegend() string {
 	c := func(col lipgloss.TerminalColor, s string) string {
 		return lipgloss.NewStyle().Foreground(col).Render(s)
 	}
-	return "  " + strings.Join([]string{
+	gutter := "  " + strings.Join([]string{
 		c(colBlue, "✦") + hint.Render(" new"),
 		c(colPeach, "•") + hint.Render(" upd"),
 		dim.Render("·") + hint.Render(" seen"),
 		c(colGreen, "✓") + hint.Render(" reviewed"),
 		c(colYellow, "★") + hint.Render(" saved"),
 	}, "  ")
+	g := func(state string) string { return reviewerGlyph(github.PRReviewer{State: state}) }
+	reviews := "  " + hint.Render("reviews: ") + strings.Join([]string{
+		g(github.ReviewApproved) + hint.Render(" approved"),
+		g(github.ReviewChangesRequested) + hint.Render(" changes"),
+		g(github.ReviewCommented) + hint.Render(" comment"),
+		g(github.ReviewDismissed) + hint.Render(" dismissed"),
+		g("") + hint.Render(" waiting"),
+		c(colYellow, "↻") + hint.Render(" re-asked"),
+	}, "  ")
+	if m.termW > 0 {
+		// A wrapped legend line would push the panes off the screen.
+		gutter, reviews = clipToWidth(gutter, m.termW), clipToWidth(reviews, m.termW)
+	}
+	return gutter + "\n" + reviews
 }
 
 func (m Model) renderList() string {
@@ -444,7 +511,7 @@ func (m Model) renderList() string {
 		return dim.Render("(no PRs)")
 	}
 
-	lines, _ := m.listLines()
+	lines, _, _ := m.listLines()
 	overflow := len(lines) > m.listH
 	maxRows := m.listH
 	if overflow {
@@ -484,8 +551,8 @@ func (m Model) renderList() string {
 }
 
 // listLines builds the full rendered PR list (including repo headers)
-// and returns the display-line index of the cursor.
-func (m Model) listLines() (lines []string, cursorLine int) {
+// and returns the first and last display line of the cursor's PR.
+func (m Model) listLines() (lines []string, cursorStart, cursorEnd int) {
 	paneW, _ := paneInnerSize(m.termW, m.termH)
 	titleW := paneW - 18 // extra column for the 2-char state gutter
 	if titleW < 10 {
@@ -510,8 +577,19 @@ func (m Model) listLines() (lines []string, cursorLine int) {
 			default: // seen
 				col1 = dim.Render("·")
 			}
+			// A review in flight or a result waiting to be read
+			// outranks the usual bookmark/reviewed mark.
+			run, res := m.runs[pr.URL], m.results[pr.URL]
 			var col2 string
 			switch {
+			case run != nil && run.running:
+				col2 = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Render(m.runGlyph())
+			case run != nil:
+				col2 = hint.Render("⧗")
+			case res != nil && res.err != nil:
+				col2 = errStyle.Render("!")
+			case res != nil:
+				col2 = lipgloss.NewStyle().Foreground(colGreen).Bold(true).Render("✓")
 			case st.bookmarked:
 				col2 = lipgloss.NewStyle().Foreground(colYellow).Render("★")
 			case st.reviewed:
@@ -521,29 +599,127 @@ func (m Model) listLines() (lines []string, cursorLine int) {
 			}
 			marker := col1 + col2
 			dateStr := fmtPRDate(pr.CreatedAt)
+			numStr := fmt.Sprintf("#%d", pr.Number)
+			// The title gets its usual budget, less whatever the row has
+			// no room for: cursor 2 + gutter 2 + date 6 + space + number
+			// + space come first. An overflowing row would be wrapped by
+			// the pane and throw the scroll maths off.
+			titleMax := titleW - 2
+			if room := paneW - 1 - (12 + len(numStr)); room < titleMax {
+				titleMax = room
+			}
+			titleText := ""
+			if titleMax >= 1 {
+				titleText = truncate(pr.Title, titleMax)
+			}
 			var prefix, date, num, title string
 			if active {
 				prefix = cursorStyle.Render("❯ ")
 				date = lipgloss.NewStyle().Foreground(colSubtext).Render(dateStr)
-				num = prNumStyle.Render(fmt.Sprintf("#%d", pr.Number))
-				title = prTitle.Bold(true).Render(truncate(pr.Title, titleW-2))
-				cursorLine = len(lines)
+				num = prNumStyle.Render(numStr)
+				title = prTitle.Bold(true).Render(titleText)
+				cursorStart, cursorEnd = len(lines), len(lines)
 			} else if isNew {
 				prefix = "  "
 				date = lipgloss.NewStyle().Foreground(colSubtext).Render(dateStr)
-				num = lipgloss.NewStyle().Foreground(colFG).Render(fmt.Sprintf("#%d", pr.Number))
-				title = lipgloss.NewStyle().Foreground(colFG).Render(truncate(pr.Title, titleW-2))
+				num = lipgloss.NewStyle().Foreground(colFG).Render(numStr)
+				title = lipgloss.NewStyle().Foreground(colFG).Render(titleText)
 			} else {
 				prefix = "  "
 				date = dim.Render(dateStr)
-				num = dim.Render(fmt.Sprintf("#%d", pr.Number))
-				title = dim.Render(truncate(pr.Title, titleW-2))
+				num = dim.Render(numStr)
+				title = dim.Render(titleText)
 			}
 			lines = append(lines, fmt.Sprintf("%s%s%s %s %s", prefix, marker, date, num, title))
+			metaStyle := dim
+			if active || isNew {
+				metaStyle = hint
+			}
+			lines = append(lines, reviewerLines(pr, paneW-1, metaStyle)...)
+			if active {
+				cursorEnd = len(lines) - 1
+			}
 			idx++
 		}
 	}
 	return
+}
+
+// Indents of the lines under a PR row: the first carries the author,
+// continuation lines sit two cells deeper.
+const (
+	reviewerIndent     = 7
+	reviewerContIndent = 9
+)
+
+// reviewerGlyph is the coloured mark for a reviewer's last verdict. A
+// verdict followed by a new review request gets the ↻ suffix. A
+// dismissed verdict no longer counts, so once they are asked again it
+// is a plain open request.
+func reviewerGlyph(r github.PRReviewer) string {
+	var g string
+	switch r.State {
+	case github.ReviewApproved:
+		g = lipgloss.NewStyle().Foreground(colGreen).Render("✓")
+	case github.ReviewChangesRequested:
+		g = lipgloss.NewStyle().Foreground(colRed).Render("✗")
+	case github.ReviewCommented:
+		g = lipgloss.NewStyle().Foreground(colBlue).Render("✎")
+	case github.ReviewDismissed:
+		if r.Waiting {
+			return dim.Render("○")
+		}
+		return hint.Render("⊘")
+	default:
+		return dim.Render("○")
+	}
+	if r.Waiting {
+		g += lipgloss.NewStyle().Foreground(colYellow).Render("↻")
+	}
+	return g
+}
+
+// reviewerLines renders the lines under a PR row: "@author → " and one
+// glyph+login per reviewer, wrapped so no line is wider than width.
+// textStyle colours the author and logins; glyph colours are fixed.
+func reviewerLines(pr github.PR, width int, textStyle lipgloss.Style) []string {
+	// Widest token a continuation line can hold, and so the widest we
+	// ever emit: anything longer is truncated rather than left to the
+	// pane to hard-wrap.
+	maxTok := width - reviewerContIndent
+	if maxTok < 3 {
+		maxTok = 3
+	}
+	// "@" + author + " → " has to fit on the first line.
+	author := truncate(pr.Author, width-reviewerIndent-4)
+	cur := strings.Repeat(" ", reviewerIndent) + textStyle.Render("@"+author+" → ")
+
+	var tokens []string
+	for _, r := range pr.Reviewers {
+		g := reviewerGlyph(r)
+		login := truncate(r.Login, maxTok-lipgloss.Width(g)-1)
+		tokens = append(tokens, g+" "+textStyle.Render(login))
+	}
+	if len(tokens) == 0 {
+		tokens = []string{textStyle.Render(truncate("no reviewers", maxTok))}
+	}
+
+	var lines []string
+	first := true // no separator before the first token of a line
+	for _, tok := range tokens {
+		sep := "  "
+		if first {
+			sep = ""
+		}
+		if lipgloss.Width(cur)+len(sep)+lipgloss.Width(tok) > width {
+			lines = append(lines, strings.TrimRight(cur, " "))
+			cur = strings.Repeat(" ", reviewerContIndent)
+			sep = ""
+		}
+		cur += sep + tok
+		first = false
+	}
+	return append(lines, cur)
 }
 
 // fmtPRDate parses an RFC3339 timestamp and returns a fixed-width
@@ -605,8 +781,8 @@ type repoGroup struct {
 
 // groupByRepo returns prs grouped by Repo, preserving the input order
 // of PRs within each group. Group order is the order in which each
-// repo first appeared in the slice — which, since prs is sorted by
-// UpdatedAt desc, places the recently-updated repo first.
+// repo first appeared in the slice, so the repo holding the first PR
+// of the current sort order comes first.
 func groupByRepo(prs []github.PR) []repoGroup {
 	idx := map[string]int{}
 	var groups []repoGroup
@@ -622,13 +798,6 @@ func groupByRepo(prs []github.PR) []repoGroup {
 		idx[key] = len(groups)
 		groups = append(groups, repoGroup{name: key, prs: []github.PR{pr}})
 	}
-	// Sort PRs within each group by UpdatedAt desc (re-sort because
-	// caller's outer sort already did this — kept here for clarity).
-	for i := range groups {
-		sort.SliceStable(groups[i].prs, func(a, b int) bool {
-			return groups[i].prs[a].UpdatedAt > groups[i].prs[b].UpdatedAt
-		})
-	}
 	return groups
 }
 
@@ -636,12 +805,7 @@ func groupByRepo(prs []github.PR) []repoGroup {
 // boxes: detail on top, comments below. Total height equals paneH+2
 // so it matches the left pane's outer height.
 func (m Model) renderRightSplit(paneW, paneH int) string {
-	useFull := m.viewingDiff || m.viewingChecks || m.running
-	if !useFull && m.lastReview != nil {
-		if pr, ok := m.currentPR(); ok && pr.URL == m.lastReview.url {
-			useFull = true
-		}
-	}
+	useFull := m.viewingDiff || m.viewingChecks || m.currentRun() != nil || m.currentResult() != nil
 	if useFull {
 		// The full right pane is bright whenever focus is on the right.
 		rc := borderColor
@@ -767,15 +931,13 @@ func (m Model) renderRight() string {
 	if m.viewingChecks {
 		return m.checksVP.View()
 	}
-	if m.running {
-		return m.renderProgress()
+	// Progress and result belong to the PR under the cursor; moving
+	// the cursor to another PR shows that PR's own state.
+	if run := m.currentRun(); run != nil {
+		return m.renderProgress(run)
 	}
-	if m.lastReview != nil {
-		// Show the result only while the cursor is still on the PR
-		// it belongs to; moving the cursor reverts to detail view.
-		if pr, ok := m.currentPR(); ok && pr.URL == m.lastReview.url {
-			return m.renderResultWindow(m.resultH)
-		}
+	if m.currentResult() != nil {
+		return m.renderResultWindow(m.resultH)
 	}
 	return m.renderDetail()
 }
@@ -783,7 +945,11 @@ func (m Model) renderRight() string {
 // renderResultWindow slices the review-result content to fit resultH
 // rows. Last row shows a scroll indicator when content overflows.
 func (m Model) renderResultWindow(h int) string {
-	full := m.renderReviewResult()
+	res := m.currentResult()
+	if res == nil {
+		return ""
+	}
+	full := m.renderReviewResult(res)
 	if full == "" {
 		return ""
 	}
@@ -1152,14 +1318,36 @@ func cleanCommentBody(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func (m Model) renderProgress() string {
+// runGlyph is the one-cell list mark of a running review: the spinner
+// frame, or a static mark when the spinner has no frame to give.
+func (m Model) runGlyph() string {
+	if g := m.spinner.View(); lipgloss.Width(g) == 1 {
+		return g
+	}
+	return "▶"
+}
+
+func (m Model) renderProgress(run *reviewRun) string {
+	head := lipgloss.NewStyle().Foreground(colMauve).Bold(true)
+	with := "with " + claude.SelectionLabel(run.ctx)
+	if !run.running {
+		running, _ := m.runCounts()
+		return head.Render("Queued for review") + "\n" + hint.Render(with) + "\n\n" +
+			hint.Render(fmt.Sprintf("Waiting for a free slot: %d of %d running.", running, m.parallelLimit())) + "\n\n" +
+			keyCap.Render("q") + " " + hint.Render("remove from queue")
+	}
 	var b strings.Builder
-	title := lipgloss.NewStyle().Foreground(colMauve).Bold(true).Render("Running review pipeline")
-	b.WriteString(title + " " + m.spinner.View() + "\n\n")
-	for _, s := range m.steps {
+	title := "Running review pipeline"
+	if run.canceled {
+		title = "Cancelling review"
+	}
+	b.WriteString(head.Render(title) + " " + m.spinner.View() + "\n" + hint.Render(with) + "\n\n")
+	for _, s := range run.steps {
 		b.WriteString(renderStepRow(m.spinner.View(), s) + "\n")
 	}
-	b.WriteString("\n" + keyCap.Render("q") + " " + hint.Render("cancel pipeline"))
+	if !run.canceled {
+		b.WriteString("\n" + keyCap.Render("q") + " " + hint.Render("cancel this review"))
+	}
 	return b.String()
 }
 
@@ -1192,21 +1380,21 @@ func renderStepRow(spin string, s stepRec) string {
 	return fmt.Sprintf("%s %s %s", icon, stepName, note)
 }
 
-func (m Model) renderReviewResult() string {
-	if m.lastReview.err != nil {
-		return errStyle.Render("Pipeline failed: ") + m.lastReview.err.Error()
+func (m Model) renderReviewResult(res *reviewDoneMsg) string {
+	if res.err != nil {
+		return errStyle.Render("Pipeline failed: ") + res.err.Error()
 	}
 	paneW, _ := paneInnerSize(m.termW, m.termH)
 	bodyW := paneW - 2
 
 	var b strings.Builder
 	header := lipgloss.NewStyle().Foreground(colMauve).Bold(true).Render(
-		fmt.Sprintf("✓ Pending review #%d posted", m.lastReview.reviewID),
+		fmt.Sprintf("✓ Pending review #%d posted", res.reviewID),
 	)
 	b.WriteString(header + "\n")
 	b.WriteString(hint.Render("Open in GitHub to submit/edit.") + "\n\n")
 
-	if s := strings.TrimSpace(m.lastReview.summary); s != "" {
+	if s := strings.TrimSpace(res.summary); s != "" {
 		b.WriteString(repoHeader.Render("◆ Summary") + "\n")
 		for _, line := range wrap(s, bodyW) {
 			b.WriteString(line + "\n")
@@ -1214,18 +1402,18 @@ func (m Model) renderReviewResult() string {
 		b.WriteString("\n")
 	}
 
-	if len(m.lastReview.aspects) > 0 {
+	if len(res.aspects) > 0 {
 		b.WriteString(repoHeader.Render("◆ Aspects checked") + "\n")
-		for _, a := range m.lastReview.aspects {
+		for _, a := range res.aspects {
 			b.WriteString(aspectLine(a, bodyW) + "\n")
 		}
 		b.WriteString("\n")
 	}
 
-	if n := len(m.lastReview.comments); n > 0 {
+	if n := len(res.comments); n > 0 {
 		b.WriteString(repoHeader.Render(fmt.Sprintf("◆ Inline comments (%d)", n)) + "\n")
 		suggestLabel := lipgloss.NewStyle().Foreground(colTeal).Bold(true).Render("↳ fix:")
-		for _, c := range m.lastReview.comments {
+		for _, c := range res.comments {
 			loc := lipgloss.NewStyle().Foreground(colPink).Render(fmt.Sprintf("%s:%d", c.Path, c.Line))
 			sev := severityBadge(c.Severity)
 			b.WriteString(sev + " " + loc + "\n")
@@ -1254,7 +1442,7 @@ func (m Model) renderReviewResult() string {
 	b.WriteString("\n" + keyCap.Render("o") + " " + hint.Render("open in browser") + "  " +
 		keyCap.Render("⏎") + " " + hint.Render("re-review") + "  " +
 		keyCap.Render("Esc") + " " + hint.Render("close") + "  " +
-		keyCap.Render("j/k") + " " + hint.Render("next PR"))
+		keyCap.Render("j/k") + " " + hint.Render("scroll, then next PR"))
 	return b.String()
 }
 
@@ -1301,9 +1489,19 @@ func severityBadge(sev string) string {
 	return dim.Render(sev)
 }
 
+// truncate shortens s to at most n terminal cells, ending it with an
+// ellipsis when something was cut. Cells, not runes: a CJK character
+// takes two.
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	if n < 1 {
+		n = 1
+	}
+	if lipgloss.Width(s) <= n {
 		return s
 	}
-	return s[:n-1] + "…"
+	r := []rune(s)
+	for len(r) > 0 && lipgloss.Width(string(r))+1 > n {
+		r = r[:len(r)-1]
+	}
+	return string(r) + "…"
 }

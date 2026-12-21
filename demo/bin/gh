@@ -13,18 +13,6 @@ if [ "$cmd" = "auth" ] && [ "$sub" = "status" ]; then
   exit 0
 fi
 
-# `gh search prs ...` — pick fixture by the @me filter flag.
-if [ "$cmd" = "search" ] && [ "$sub" = "prs" ]; then
-  for a in "$@"; do
-    case "$a" in
-      --review-requested=*) cat "$FIX/search-review.json"; exit 0 ;;
-      --mentions=*)         cat "$FIX/search-mentioned.json"; exit 0 ;;
-    esac
-  done
-  cat "$FIX/search-mine.json"   # --author=@me
-  exit 0
-fi
-
 # `gh pr <view|diff|checks> <url> ...` — fixture keyed by PR number in the URL.
 if [ "$cmd" = "pr" ]; then
   url=""
@@ -47,6 +35,18 @@ if [ "$cmd" = "pr" ]; then
       f="$FIX/checks-$num.txt"; [ -f "$f" ] || f="$FIX/checks-default.txt"
       cat "$f"; exit 0 ;;
   esac
+fi
+
+# `gh api graphql ...` — the PR list search; pick fixture by the @me qualifier.
+if [ "$cmd" = "api" ] && [ "$sub" = "graphql" ]; then
+  for a in "$@"; do
+    case "$a" in
+      *review-requested:*) cat "$FIX/search-review.json"; exit 0 ;;
+      *mentions:*)         cat "$FIX/search-mentioned.json"; exit 0 ;;
+    esac
+  done
+  cat "$FIX/search-mine.json"   # author:@me
+  exit 0
 fi
 
 # `gh api ...`

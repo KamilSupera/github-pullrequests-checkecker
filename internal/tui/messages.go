@@ -23,6 +23,7 @@ type prDetailMsg struct {
 }
 
 type progressMsg struct {
+	url    string // the PR whose review this event belongs to
 	step   string
 	status string
 	note   string
@@ -82,7 +83,8 @@ func (t Tab) Label() string {
 }
 
 // ProgressFromEvent constructs the public progress message used by
-// the main package to stream live pipeline events.
-func ProgressFromEvent(e pipeline.Event) tea.Msg {
-	return progressMsg{step: e.Step, status: e.Status, note: e.Note, err: e.Err}
+// the main package to stream live pipeline events for the review of
+// prURL.
+func ProgressFromEvent(prURL string, e pipeline.Event) tea.Msg {
+	return progressMsg{url: prURL, step: e.Step, status: e.Status, note: e.Note, err: e.Err}
 }

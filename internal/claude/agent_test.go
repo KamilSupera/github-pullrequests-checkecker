@@ -3,6 +3,7 @@ package claude
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -53,10 +54,12 @@ func TestSelectModel(t *testing.T) {
 	}
 
 	SelectModel("default")
-	for _, a := range agentCommand(t.Context(), "p").Args {
-		if a == "--model" {
-			t.Errorf("default model must not pass --model: %v", args)
-		}
+	if ModelName() != "opus" {
+		t.Errorf("claude default ModelName() = %q, want opus", ModelName())
+	}
+	args = agentCommand(t.Context(), "p").Args
+	if args[len(args)-2] != "--model" || args[len(args)-1] != "opus" {
+		t.Errorf("claude default must pass --model opus: %v", args)
 	}
 
 	// Switching agents resets the model — the lists differ.
@@ -70,31 +73,6 @@ func TestSelectModel(t *testing.T) {
 	// cursor keeps the prompt positional and last.
 	if args[len(args)-1] != "p" || args[len(args)-3] != "--model" || args[len(args)-2] != "gpt-5" {
 		t.Errorf("cursor args wrong: %v", args)
-	}
-}
-
-func TestResolveDefaultModel(t *testing.T) {
-	t.Setenv("ANTHROPIC_MODEL", "")
-	t.Setenv("HOME", t.TempDir()) // hide the real ~/.claude/settings.json
-	t.Chdir(t.TempDir())
-
-	if got := resolveDefaultModel(); got != "" {
-		t.Errorf("no config: got %q, want empty", got)
-	}
-
-	if err := os.MkdirAll(".claude", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(".claude", "settings.json"), []byte(`{"model":"opusplan"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := resolveDefaultModel(); got != "opusplan" {
-		t.Errorf("project settings: got %q, want opusplan", got)
-	}
-
-	t.Setenv("ANTHROPIC_MODEL", "claude-opus-4-8")
-	if got := resolveDefaultModel(); got != "claude-opus-4-8" {
-		t.Errorf("env should win: got %q", got)
 	}
 }
 
@@ -138,5 +116,62 @@ func TestInvoke_CursorAgent(t *testing.T) {
 	}
 	if AgentRecordsUsage() {
 		t.Error("AgentRecordsUsage() should be false for cursor")
+	}
+}
+
+func TestRunAgentFailureSurfacesResult(t *testing.T) {
+	SelectAgent("claude")
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho '{\"type\":\"result\",\"is_error\":true,\"result\":\"model not found\"}'\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, err := runAgent(t.Context(), "p")
+	if err == nil || !strings.Contains(err.Error(), "model not found") {
+		t.Fatalf("want error with CLI result, got %v", err)
+	}
+}
+
+// A queued review must run with the agent and model that were selected
+// when it was queued, whatever the user picks for the next one.
+func TestPinSelection_SurvivesLaterChanges(t *testing.T) {
+	t.Cleanup(func() { _ = SelectAgent("claude"); SelectModel("") })
+	_ = SelectAgent("claude")
+	SelectModel("haiku")
+	pinned := PinSelection(t.Context())
+
+	SelectModel("sonnet")
+	args := agentCommand(pinned, "p").Args
+	if args[len(args)-2] != "--model" || args[len(args)-1] != "haiku" {
+		t.Errorf("pinned run must keep --model haiku: %v", args)
+	}
+	args = agentCommand(t.Context(), "p").Args
+	if args[len(args)-1] != "sonnet" {
+		t.Errorf("an unpinned run follows the current model: %v", args)
+	}
+
+	_ = SelectAgent("cursor")
+	if got := agentCommand(pinned, "p").Args[0]; got != "claude" {
+		t.Errorf("pinned run switched binary to %q", got)
+	}
+	if got := agentCommand(t.Context(), "p").Args[0]; got != "cursor-agent" {
+		t.Errorf("an unpinned run follows the current agent, got %q", got)
+	}
+}
+
+func TestSelectionLabel(t *testing.T) {
+	t.Cleanup(func() { _ = SelectAgent("claude"); SelectModel("") })
+	_ = SelectAgent("claude")
+	SelectModel("haiku")
+	pinned := PinSelection(t.Context())
+	_ = SelectAgent("cursor")
+
+	if got := SelectionLabel(pinned); got != "claude · haiku" {
+		t.Errorf("pinned label = %q", got)
+	}
+	if got := SelectionLabel(t.Context()); got != "cursor · default" {
+		t.Errorf("unpinned label = %q", got)
 	}
 }

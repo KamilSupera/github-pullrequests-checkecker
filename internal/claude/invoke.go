@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 func Invoke(ctx context.Context, prompt string) (*Review, error) {
@@ -30,6 +31,11 @@ type cliEnvelope struct {
 	} `json:"usage"`
 }
 
+// cancelWaitDelay is how long a cancelled run waits for the agent's
+// output to close before giving up on it. It covers a process that
+// escaped the kill and still holds stdout or stderr open.
+const cancelWaitDelay = 2 * time.Second
+
 // runAgent runs the selected agent CLI and returns its result text. It
 // requests JSON output so token usage can be recorded into the session
 // total. When stdout is a real result envelope its usage is folded in;
@@ -37,11 +43,21 @@ type cliEnvelope struct {
 // stdout is returned unchanged and no usage is recorded.
 func runAgent(ctx context.Context, prompt string) (string, error) {
 	var stdout, stderr bytes.Buffer
+	sel := selectionFor(ctx)
 	cmd := agentCommand(ctx, prompt)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	isolate(cmd)
+	cmd.WaitDelay = cancelWaitDelay
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%s exec: %w (stderr: %s)", AgentBinary(), err, tail(stderr.String(), 500))
+		detail := stderr.String()
+		var env cliEnvelope
+		if json.Unmarshal(stdout.Bytes(), &env) == nil && env.Result != "" {
+			detail = env.Result
+		} else if detail == "" {
+			detail = stdout.String()
+		}
+		return "", fmt.Errorf("%s exec: %w (output: %s)", sel.agent.binary(), err, tail(detail, 500))
 	}
 
 	// Both claude and cursor envelopes set "type"; bare stub/legacy JSON
@@ -56,7 +72,7 @@ func runAgent(ctx context.Context, prompt string) (string, error) {
 			CostUSD:             env.TotalCost,
 		})
 		if env.IsError {
-			return "", fmt.Errorf("%s reported error: %s", AgentName(), tail(env.Result, 500))
+			return "", fmt.Errorf("%s reported error: %s", sel.agent.name(), tail(env.Result, 500))
 		}
 		return env.Result, nil
 	}

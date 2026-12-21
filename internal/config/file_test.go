@@ -119,3 +119,31 @@ func TestNormalizeTheme(t *testing.T) {
 		}
 	}
 }
+
+func TestLoad_Parallel(t *testing.T) {
+	cases := []struct {
+		name, file, env string
+		want            int
+	}{
+		{"default", "", "", 3},
+		{"from file", `{"parallel": 2}`, "", 2},
+		{"env overrides file", `{"parallel": 2}`, "1", 1},
+		{"too high is clamped", "", "9", 3},
+		{"zero is clamped", `{"parallel": 0}`, "", 1},
+		{"garbage in env keeps the file value", `{"parallel": 2}`, "many", 2},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			isolateConfigDir(t)
+			writeConfig(t, c.file)
+			t.Setenv("PRCHECK_PARALLEL", c.env)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load() err: %v", err)
+			}
+			if cfg.Parallel != c.want {
+				t.Errorf("Parallel = %d, want %d", cfg.Parallel, c.want)
+			}
+		})
+	}
+}

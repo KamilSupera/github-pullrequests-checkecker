@@ -2,7 +2,9 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,5 +147,58 @@ func TestPRStateOf(t *testing.T) {
 	}
 	if s := m.prStateOf(github.PR{URL: "both", UpdatedAt: upd}); !s.reviewed || !s.bookmarked {
 		t.Errorf("both: got %+v, want reviewed+bookmarked", s)
+	}
+}
+
+func TestPolishCharsInFilterAndTruncate(t *testing.T) {
+	m := Model{filtering: true}
+	for _, r := range "żółć a" {
+		typ := tea.KeyRunes
+		if r == ' ' {
+			typ = tea.KeySpace
+		}
+		next, _ := m.handleKey(tea.KeyMsg{Type: typ, Runes: []rune{r}})
+		m = next.(Model)
+	}
+	if m.filter != "żółć a" {
+		t.Errorf("filter = %q", m.filter)
+	}
+	if got := truncate("zażółć gęślą jaźń", 7); got != "zażółć…" {
+		t.Errorf("truncate = %q", got)
+	}
+}
+
+// The list is scrolled in Update but rendered in View, which may give it
+// fewer rows (header, footer). The cursor row must be on screen anyway.
+func TestList_CursorRowAlwaysRendered(t *testing.T) {
+	m := populatedModel(120, 20)
+	var prs []github.PR
+	for i := 1; i <= 30; i++ {
+		prs = append(prs, github.PR{Number: i, Title: "PR", URL: fmt.Sprintf("u%d", i), Repo: "org/repo"})
+	}
+	m.prsByTab = map[Tab][]github.PR{TabMine: prs}
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
+	m = next.(Model)
+	for i := 0; i < 29; i++ {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+		m = next.(Model)
+		if !strings.Contains(m.View(), "❯") {
+			t.Fatalf("after %d x j: cursor row is not rendered", i+1)
+		}
+	}
+}
+
+func TestScrollOffset(t *testing.T) {
+	cases := []struct{ offset, start, end, visible, want int }{
+		{0, 3, 4, 10, 0},  // already in view
+		{0, 9, 10, 10, 1}, // last line just below the window
+		{5, 2, 3, 10, 2},  // block above the window
+		{0, 4, 20, 10, 4}, // block taller than the window: first line wins
+		{3, 0, 0, 10, 0},  // back to the top
+	}
+	for _, c := range cases {
+		if got := scrollOffset(c.offset, c.start, c.end, c.visible); got != c.want {
+			t.Errorf("scrollOffset(%d, %d, %d, %d) = %d, want %d", c.offset, c.start, c.end, c.visible, got, c.want)
+		}
 	}
 }

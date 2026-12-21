@@ -8,11 +8,12 @@ import (
 
 // fileConfig mirrors the on-disk JSON config file. Every field is a
 // pointer so an omitted key stays distinguishable from an explicit zero
-// value and never clobbers a setting supplied via the environment. Only
-// Theme is wired up today; other fields can be added here as the
-// PRCHECK_* env vars migrate into the file.
+// value and never clobbers a setting supplied via the environment. Theme
+// and Parallel are wired up today; other fields can be added here as
+// the PRCHECK_* env vars migrate into the file.
 type fileConfig struct {
-	Theme *string `json:"theme"`
+	Theme    *string `json:"theme"`
+	Parallel *int    `json:"parallel"`
 }
 
 // configPath returns the path to prcheck's JSON config file, or "" when

@@ -53,9 +53,8 @@ type runPipelineFn func(ctx context.Context, prURL string, emit func(pipeline.Ev
 type openFn func(url string) error
 
 type Model struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	pipeCancel context.CancelFunc // cancel only the running pipeline
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	loader      loaderFn
 	detailFn    detailFn
@@ -71,6 +70,7 @@ type Model struct {
 	prsByTab map[Tab][]github.PR
 	loadErr  map[Tab]error
 	cursor   int
+	sortBy   sortMode // order of the PR list
 
 	focus focusArea // which box (list/detail/comments) has focus
 
@@ -80,9 +80,11 @@ type Model struct {
 	loadingDetail map[string]bool
 	loadingDiff   map[string]bool
 
-	running    bool
-	steps      []stepRec // history of progress events
-	lastReview *reviewDoneMsg
+	runs        map[string]*reviewRun     // queued or running, by PR URL
+	queue       []string                  // URLs waiting for a slot, oldest first
+	results     map[string]*reviewDoneMsg // finished, not yet dismissed
+	maxParallel int                       // reviews allowed at once; see parallelLimit
+	quitArmed   bool                      // a quit was requested while reviews run
 
 	viewingDiff bool
 	diffVP      viewport.Model
@@ -139,11 +141,13 @@ func NewModel(loader loaderFn, df detailFn, dfn diffFn, cf checksFn, qr quickRev
 	sp.Style = lipgloss.NewStyle().Foreground(colMauve)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	sortBy := sortModeFromPrefs(cache.LoadPrefs())
 	prsByTab := map[Tab][]github.PR{}
 	// Preload from disk cache so the first frame shows immediately
 	// while the background fetches run.
 	for _, t := range []Tab{TabMine, TabReview, TabMentioned} {
 		if s := cache.Load(tabCacheKey(t)); s != nil {
+			sortPRs(s.PRs, sortBy)
 			prsByTab[t] = s.PRs
 		}
 	}
@@ -158,12 +162,15 @@ func NewModel(loader loaderFn, df detailFn, dfn diffFn, cf checksFn, qr quickRev
 		runPipe:       rp,
 		openURL:       open,
 		prsByTab:      prsByTab,
+		sortBy:        sortBy,
 		loadErr:       map[Tab]error{},
 		seen:          cache.LoadSeen(),
 		bookmarks:     cache.LoadBookmarks(),
 		watchMin:      watchMin,
 		seededNotify:  map[Tab]bool{},
 		reviewed:      reviewedFromHistory(),
+		runs:          map[string]*reviewRun{},
+		results:       map[string]*reviewDoneMsg{},
 		details:       map[string]*github.PRDetail{},
 		diffs:         map[string]string{},
 		loadingDetail: map[string]bool{},

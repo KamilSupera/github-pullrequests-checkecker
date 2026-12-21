@@ -26,18 +26,25 @@ https://github.com/user-attachments/assets/3203ce5e-6b75-4a7f-956f-cc453ca0255e
 - **Diff viewer** with per-file jumping and color.
 - **CI checks viewer**, plus a key to open the checks page in the browser.
 - **Quick-approve** that posts an `LGTM` approval without leaving the list.
-- **Bookmarks** and **batch review** to queue several PRs and review them in a row.
+- **Parallel reviews**: start a review, move on and start more. Up to three run at once and
+  the rest wait in a queue.
+- **Bookmarks** and **batch review** to queue every bookmarked PR for review in one keypress.
 - **Filter** the list by title, repo, branch, or author.
+- **Sort** the list by last update, creation date, or PR number, newest or oldest first. The
+  choice is remembered between launches.
 - **State indicators** on every row: `✦` fresh, `•` updated since you last looked, `·` seen,
   plus `★` bookmarked and `✓` reviewed — with a legend under the tabs.
+- **Author and reviewers on every row**: a second line under each PR shows who wrote it and
+  each reviewer's last verdict (`✓` approved, `✗` changes requested, `✎` commented, `⊘` dismissed,
+  `○` waiting).
 - **Watch mode** (`w`): auto-refresh all queues every few minutes and, opt-in, get a desktop
   notification when a review is requested, a new PR shows up, or a tracked PR changes.
 - **Stats dashboard**: counts per tab, per repo, and stale-PR age.
 - **Desktop notifications** when a review finishes (opt-in).
 - **Pick your agent**: Claude or Cursor, switched live from inside the app.
 - **Pick your model per review**: pressing `Enter` opens a model picker for the active
-  agent (e.g. Opus, Sonnet, Haiku for Claude) before the review starts. The `default`
-  entry shows which model the CLI would use on its own.
+  agent before the review starts. Claude entries are version-less aliases (Opus, Fable,
+  Sonnet, Haiku) so the CLI always resolves the latest release; Opus is the default.
 - **Token and cost counter** for the session (Claude reports usage; Cursor does not).
 - **Jira context**: pulls the linked issue through Claude's Atlassian MCP server, so the
   review knows what the PR was supposed to do.
@@ -92,6 +99,7 @@ Nothing is required. Everything is optional:
 | `PRCHECK_FOCUS` | Review aspects to emphasize, comma-separated, e.g. `security,performance,requirements,tests`. Empty means a balanced review. |
 | `PRCHECK_NOTIFY=1` | Send a desktop notification when a review finishes. |
 | `PRCHECK_WATCH` | Auto-refresh interval in minutes for Watch mode (default 5). |
+| `PRCHECK_PARALLEL` | How many reviews may run at the same time, 1 to 3 (default 3). |
 | `PRCHECK_DEBUG=1` | Send subprocess (`gh`/agent) output to the log for troubleshooting. |
 | `PRCHECK_CACHE_DIR` | Where snapshots, bookmarks, and history are written. Defaults to the OS cache dir (see below). |
 
@@ -104,18 +112,26 @@ export env vars. prcheck looks for it at (via `os.UserConfigDir()`):
 
 ```json
 {
-  "theme": "light"
+  "theme": "light",
+  "parallel": 2
 }
 ```
 
 Environment variables **override** the file (e.g. `PRCHECK_THEME=dark` wins over
 `"theme": "light"`). A missing file is fine; a malformed one is ignored with a warning.
-Currently only `theme` is read from the file — the other settings remain env-only for now.
+Currently `theme` and `parallel` are read from the file — the other settings remain env-only
+for now.
 
 **Color scheme.** `theme` (or `PRCHECK_THEME`) is `auto`, `dark`, or `light`. `auto` checks
 the terminal's background color once at startup and picks the matching scheme, falling back
 to `dark` if the terminal doesn't report one. The default `dark` scheme is tuned for dark
 terminals; `light` is tuned for white/light backgrounds.
+
+**Parallel reviews.** `parallel` (or `PRCHECK_PARALLEL`) is how many reviews run at the same
+time: 1 to 3, default 3. Reviews started beyond the limit wait in a queue and start in order
+as slots free up. Each review keeps the agent and model that were selected when it was
+queued, so you can run different models side by side. Three reviews at once use tokens three
+times as fast; set the limit to 1 to run them one after another.
 
 **Watch mode** (`w` key) auto-refreshes all tabs every `PRCHECK_WATCH` minutes (default 5).
 When combined with `PRCHECK_NOTIFY=1`, it sends desktop notifications: "Review requested"
@@ -157,6 +173,58 @@ Each PR row starts with a two-character state gutter:
 
 The first column is always one of `✦`/`•`/`·`; the second shows `★` (or `✓` if reviewed and not bookmarked).
 
+While reviews are in flight the second column shows the review state instead:
+
+| glyph | meaning |
+|-------|---------|
+| spinner | a review of this PR is running |
+| `⧗` | queued, waiting for a free slot |
+| `!` | the review failed; move the cursor there to read the error |
+| `✓` (green) | the review finished and its result is waiting to be read |
+
+A line above the key hints counts them, e.g. `review queue: 2 running · 1 queued`. The right
+pane follows the cursor: it shows the progress, the queue note or the result of the PR you
+are on, and the usual detail for any other PR. Progress and queue notes name the agent and
+model of that review.
+
+A review can finish after its PR was merged or closed and dropped out of every tab. Its
+outcome then appears in the status line, and the pending review is on GitHub as usual.
+
+Cancelling a review stops the agent process and everything it started.
+
+In a result, `j`/`k` scroll it and move on to the neighbouring PR at either end, so results
+stay in place until you dismiss them with `esc`.
+
+### Author and reviewers
+
+Under each PR row the list shows the author and every reviewer:
+
+```
+❯ ✦★ 28 May #88 feat: idempotency keys for the charge endpoint
+       @jdoe → ✓ anna  ✗↻ msmith  ✎ piotr  ○ kamil
+```
+
+| glyph | meaning |
+|-------|---------|
+| `✓` | approved |
+| `✗` | requested changes |
+| `✎` | left comments only |
+| `⊘` | their review was dismissed and nobody asked them again |
+| `○` | review requested, nothing submitted yet (or dismissed and asked again) |
+| `↻` | after `✓`/`✗`/`✎`: a new review was requested from them since |
+
+Each reviewer shows their latest approve, request-changes or dismissed verdict; a later comment
+does not replace it. Requested teams appear by name. Reviewers that do not fit the pane wrap onto more
+lines, so a PR can take three or more rows. The cursor still moves one PR at a time.
+
+### Sorting
+
+The list starts with the most recently updated PR first. `S` steps through the sort fields
+(updated date, created date, PR number) and `O` flips the direction. The footer shows the
+current order, for example `sort:created↓`. PRs stay grouped by repository: the order applies
+inside each group, and the group holding the first PR comes first. The cursor stays on the PR
+it was on.
+
 ### Keys
 
 | Key | Action |
@@ -166,12 +234,12 @@ The first column is always one of `✦`/`•`/`·`; the second shows `★` (or `
 | `g` / `G` | Jump to top / bottom of the list |
 | `Tab` / `Shift+Tab` | Switch tab (Mine, Review, Mentioned) |
 | `Space` | Load PR details, and mark it seen |
-| `Enter` | Pick a model, then run the review pipeline on the selected PR |
+| `Enter` | Pick a model, then queue a review of the selected PR (up to three run at once) |
 | `d` | Open the diff (`n`/`p` jump between files, `esc` to go back) |
 | `c` | Open the CI checks |
 | `a` | Quick-approve (posts `LGTM`) |
 | `b` | Bookmark, or remove the bookmark |
-| `B` | Review every bookmarked PR in sequence |
+| `B` | Queue a review of every bookmarked PR, with the current agent and model |
 | `R` | Open the PR's checks page in the browser |
 | `s` | Open the stats dashboard |
 | `A` | Switch the agent (Claude / Cursor) |
@@ -179,10 +247,17 @@ The first column is always one of `✦`/`•`/`·`; the second shows `★` (or `
 | `r` | Refresh the current tab |
 | `w` | Toggle Watch mode (auto-refresh + desktop notifications) |
 | `/` | Filter the list |
+| `S` | Sort by the next field: updated date, created date, PR number |
+| `O` | Flip the sort direction |
 | `J` / `K` | Page the comments pane |
 | `]` / `[` | Page the detail pane |
 | `esc` | Clear the filter, or dismiss the result view |
-| `q` / `Ctrl+C` | Quit, or cancel a running pipeline |
+| `q` | On a PR under review: cancel that review or remove it from the queue. Elsewhere: quit |
+| `X` | Cancel every queued and running review |
+| `Ctrl+C` | Quit |
+
+Quitting while reviews are queued or running cancels them all, so the app asks for the key a
+second time first.
 
 The footer wraps onto more lines on a narrow terminal, so every key stays visible.
 

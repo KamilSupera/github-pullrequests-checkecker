@@ -134,11 +134,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					notifyChanges(msg.tab, cache.DetectChanges(old, msg.prs))
 				}
 			}
-			sort.Slice(msg.prs, func(i, j int) bool {
-				return msg.prs[i].UpdatedAt > msg.prs[j].UpdatedAt
-			})
+			sortPRs(msg.prs, m.sortBy)
 			m.prsByTab[msg.tab] = msg.prs
 			cache.Save(tabCacheKey(msg.tab), msg.prs)
+			m = m.pruneResults()
 		}
 		m = m.scrollListIntoView()
 		return m, nil
@@ -167,27 +166,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case progressMsg:
-		rec := stepRec{step: msg.step, status: msg.status, note: msg.note, err: msg.err}
-		// If we just got a "done|warn|skip|error" event for a step that
-		// already has a "start" record, replace that record in-place so
-		// we show one row per step.
-		replaced := false
-		for i := len(m.steps) - 1; i >= 0; i-- {
-			if m.steps[i].step == rec.step && m.steps[i].status == "start" && (rec.status == "done" || rec.status == "warn" || rec.status == "error" || rec.status == "skip") {
-				m.steps[i] = rec
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			m.steps = append(m.steps, rec)
+		if run := m.runs[msg.url]; run != nil {
+			run.addStep(stepRec{step: msg.step, status: msg.status, note: msg.note, err: msg.err})
 		}
 		return m, nil
 
 	case reviewDoneMsg:
-		m.running = false
-		m.pipeCancel = nil
-		m.lastReview = &msg
+		run := m.runs[msg.url]
+		delete(m.runs, msg.url)
+		if run != nil && run.canceled && msg.err != nil {
+			// The user cancelled it: its error is not a result. The
+			// slot it held is free now. A run that finished anyway
+			// posted its review, so that one is handled as a result.
+			m.statusMsg = "review cancelled: " + prLabel(msg.url)
+			return m.startQueued()
+		}
+		if m.results == nil {
+			m.results = map[string]*reviewDoneMsg{}
+		}
+		switch cur, ok := m.currentPR(); {
+		case m.unreachable(msg.url):
+			// No row can show this result (the PR was merged or closed
+			// meanwhile), so the status line carries the outcome.
+			m.statusMsg = fmt.Sprintf("review posted for %s, which is no longer in the list", prLabel(msg.url))
+			if msg.err != nil {
+				m.statusMsg = fmt.Sprintf("review failed for %s (no longer in the list): %v", prLabel(msg.url), msg.err)
+			}
+		case !ok || cur.URL != msg.url:
+			// The result pane only shows for the PR under the cursor,
+			// so say that something finished elsewhere.
+			m.results[msg.url] = &msg
+			m.statusMsg = "review finished: " + prLabel(msg.url)
+			if msg.err != nil {
+				m.statusMsg = "review failed: " + prLabel(msg.url)
+			}
+		default:
+			m.results[msg.url] = &msg
+		}
 		if msg.err == nil && msg.reviewID != 0 {
 			cache.AppendHistory(cache.HistoryEntry{
 				When:     time.Now(),
@@ -201,7 +216,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.reviewed[msg.url] = true
 		}
-		return m, nil
+		return m.startQueued()
 
 	}
 
@@ -213,6 +228,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	if m.quitArmed && key != "q" && key != "ctrl+c" {
+		// Any other key withdraws a pending quit, and its prompt.
+		m.quitArmed = false
+		m.statusMsg = ""
+	}
 
 	// Filter input mode captures most keystrokes for typing the query.
 	if m.filtering {
@@ -237,8 +257,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.cursor = 0
 			return m, nil
 		default:
-			if len(key) == 1 {
-				m.filter += key
+			if (msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace) && !msg.Alt {
+				m.filter += string(msg.Runes)
 				m.cursor = 0
 			}
 			return m, nil
@@ -253,8 +273,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.viewingDiff = false
 			return m, nil
 		case "q", "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		case "n":
 			if pr, ok := m.currentPR(); ok {
 				if diff, cached := m.diffs[pr.URL]; cached {
@@ -298,8 +317,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.viewingChecks = false
 			return m, nil
 		case "q", "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		}
 		var cmd tea.Cmd
 		m.checksVP, cmd = m.checksVP.Update(msg)
@@ -312,8 +330,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.viewingStats = false
 			return m, nil
 		case "q", "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		}
 		var cmd tea.Cmd
 		m.statsVP, cmd = m.statsVP.Update(msg)
@@ -328,8 +345,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.selectingAgent = false
 			return m, nil
 		case "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		case "j", "down":
 			if m.agentChoice < len(agents)-1 {
 				m.agentChoice++
@@ -365,8 +381,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.pendingReview = ""
 			return m, nil
 		case "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		case "j", "down":
 			if m.modelChoice < len(models)-1 {
 				m.modelChoice++
@@ -382,39 +397,53 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			url := m.pendingReview
 			m.selectingModel = false
 			m.pendingReview = ""
-			ctx, cancel := context.WithCancel(m.ctx)
-			m.pipeCancel = cancel
-			m.running = true
-			m.steps = nil
-			m.lastReview = nil
 			m.resultOffset = 0
 			m.statusMsg = "model: " + claude.ModelName()
-			return m, m.runPipeline(ctx, url)
+			var cmd tea.Cmd
+			m, cmd = m.enqueue(url)
+			if run := m.runs[url]; run != nil && !run.running {
+				running, _ := m.runCounts()
+				m.statusMsg = fmt.Sprintf("queued behind %d running review(s), model: %s", running, claude.ModelName())
+			}
+			return m, cmd
 		}
 		return m, nil
 	}
 
 	// When the review-result pane is on screen for the current PR,
-	// j/k scroll it; Enter re-reviews; Esc dismisses.
+	// j/k scroll it and, at either end, move on to the neighbouring PR;
+	// Enter re-reviews; Esc dismisses. Keys it has no use for fall
+	// through to the list, so a result never has to be dismissed just
+	// to get past it.
 	if m.inResultView() {
+		// Scroll for the rows the pane is rendered with: the footer
+		// grows with status, usage and queue lines, and View gives
+		// the pane what is left.
+		if m.termH > 0 {
+			_, _, _, m.resultH = m.chrome()
+		}
 		switch key {
 		case "esc":
-			m.lastReview = nil
-			m.steps = nil
+			if pr, ok := m.currentPR(); ok {
+				delete(m.results, pr.URL)
+			}
 			m.resultOffset = 0
 			return m, nil
 		case "q", "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		case "j", "down":
+			before := m.resultOffset
 			m.resultOffset++
 			m = m.clampResultOffset()
+			if m.resultOffset == before {
+				m = m.moveCursor(1) // already at the end
+			}
 			return m, nil
 		case "k", "up":
-			m.resultOffset--
-			if m.resultOffset < 0 {
-				m.resultOffset = 0
+			if m.resultOffset == 0 {
+				return m.moveCursor(-1), nil // already at the top
 			}
+			m.resultOffset--
 			return m, nil
 		case "J", "pgdown":
 			m.resultOffset += m.resultH - 1
@@ -448,19 +477,20 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m.openModelPicker(pr.URL), nil
 		}
-		return m, nil
 	}
 
 	switch key {
 
 	case "q", "ctrl+c":
-		if m.running && m.pipeCancel != nil {
-			m.pipeCancel()
-			m.running = false
-			return m, nil
+		// q on a PR under review cancels that review; anywhere else
+		// (and Ctrl+C everywhere) it is a request to quit.
+		if m.qCancelsReview() && key == "q" {
+			return m.cancelRun(m.currentRun().url), nil
 		}
-		m.cancel()
-		return m, tea.Quit
+		return m.tryQuit(key)
+
+	case "X":
+		return m.cancelAll(), nil
 
 	case "l", "right":
 		m.focus = (m.focus + 1) % 3
@@ -479,13 +509,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.commentsOffset++
 			m = m.clampCommentsOffset()
 		default: // focusList
-			prs := m.prsByTab[m.tab]
-			if m.cursor < len(prs)-1 {
-				m.cursor++
-				m.commentsOffset = 0
-				m.detailOffset = 0
-			}
-			m = m.scrollListIntoView()
+			m = m.moveCursor(1)
 		}
 		return m, nil
 
@@ -498,12 +522,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.commentsOffset--
 			m = m.clampCommentsOffset()
 		default: // focusList
-			if m.cursor > 0 {
-				m.cursor--
-				m.commentsOffset = 0
-				m.detailOffset = 0
-			}
-			m = m.scrollListIntoView()
+			m = m.moveCursor(-1)
 		}
 		return m, nil
 
@@ -547,8 +566,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.cursor = 0
 			return m, nil
 		}
-		m.lastReview = nil
-		m.steps = nil
+		if pr, ok := m.currentPR(); ok {
+			delete(m.results, pr.URL)
+		}
 		return m, nil
 
 	case " ", "space":
@@ -599,6 +619,18 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.statsVP.GotoTop()
 		return m, nil
 
+	case "S", "O":
+		// S steps through the sort fields, O flips the direction.
+		if key == "S" {
+			m.sortBy.field = (m.sortBy.field + 1) % sortFieldCount
+		} else {
+			m.sortBy.asc = !m.sortBy.asc
+		}
+		m = m.applySort()
+		m.sortBy.remember()
+		m.statusMsg = m.sortBy.describe()
+		return m, nil
+
 	case "A":
 		// Open the agent picker, highlighting the current agent.
 		m.selectingAgent = true
@@ -641,20 +673,27 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.statusMsg = "no bookmarks to batch-review"
 			return m, nil
 		}
-		if m.running {
-			return m, nil
-		}
 		urls := make([]string, 0, len(m.bookmarks.URLs))
 		for u := range m.bookmarks.URLs {
-			urls = append(urls, u)
+			if m.runs[u] == nil {
+				urls = append(urls, u)
+			}
 		}
-		ctx, cancel := context.WithCancel(m.ctx)
-		m.pipeCancel = cancel
-		m.running = true
-		m.steps = nil
-		m.lastReview = nil
-		m.statusMsg = fmt.Sprintf("batch-reviewing %d bookmark(s)...", len(urls))
-		return m, m.runBatch(ctx, urls)
+		if len(urls) == 0 {
+			m.statusMsg = "every bookmark is already under review"
+			return m, nil
+		}
+		sort.Strings(urls)
+		// Every bookmark goes through the shared queue, so the batch
+		// respects the parallel limit like any other review.
+		cmds := make([]tea.Cmd, 0, len(urls))
+		for _, u := range urls {
+			var cmd tea.Cmd
+			m, cmd = m.enqueue(u)
+			cmds = append(cmds, cmd)
+		}
+		m.statusMsg = fmt.Sprintf("queued %d bookmark(s) for review", len(urls))
+		return m, tea.Batch(cmds...)
 
 	case "c":
 		pr, ok := m.currentPR()
@@ -716,11 +755,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "enter":
-		if m.running {
-			return m, nil
-		}
 		pr, ok := m.currentPR()
 		if !ok {
+			return m, nil
+		}
+		if m.runs[pr.URL] != nil {
+			m.statusMsg = "already under review: " + prLabel(pr.URL)
 			return m, nil
 		}
 		return m.openModelPicker(pr.URL), nil
@@ -747,20 +787,33 @@ func (m Model) openModelPicker(url string) Model {
 // inResultView reports whether the right column is currently showing
 // the review-result panel for the highlighted PR.
 func (m Model) inResultView() bool {
-	if m.viewingDiff || m.running || m.lastReview == nil {
+	if m.viewingDiff || m.currentRun() != nil {
 		return false
 	}
-	pr, ok := m.currentPR()
-	return ok && pr.URL == m.lastReview.url
+	return m.currentResult() != nil
+}
+
+// moveCursor moves the list cursor by delta rows, staying inside the
+// list, and starts the right pane of the new PR from its top.
+func (m Model) moveCursor(delta int) Model {
+	next := m.cursor + delta
+	if next >= 0 && next < len(m.prsByTab[m.tab]) {
+		m.cursor = next
+		m.commentsOffset = 0
+		m.detailOffset = 0
+		m.resultOffset = 0
+	}
+	return m.scrollListIntoView()
 }
 
 // clampResultOffset keeps m.resultOffset within [0, totalLines-visible].
 func (m Model) clampResultOffset() Model {
-	if m.lastReview == nil {
+	res := m.currentResult()
+	if res == nil {
 		m.resultOffset = 0
 		return m
 	}
-	full := m.renderReviewResult()
+	full := m.renderReviewResult(res)
 	total := strings.Count(full, "\n") + 1
 	visible := m.resultH - 1
 	if visible < 1 {
@@ -830,15 +883,24 @@ func (m Model) clampCommentsOffset() Model {
 	return m
 }
 
-// scrollListIntoView adjusts m.listOffset so the cursor's display line
-// is within the visible window. Visible window is listH normally, or
-// listH-1 when content overflows (the last row hosts the scroll
-// indicator and must stay reserved).
+// scrollListIntoView adjusts m.listOffset so the cursor's PR (every
+// display line of it) is within the visible window. Visible window is
+// listH normally, or listH-1 when content overflows (the last row hosts
+// the scroll indicator and must stay reserved).
 func (m Model) scrollListIntoView() Model {
+	if m.termH > 0 {
+		_, _, _, m.listH = m.chrome()
+	}
+	return m.clampListOffset()
+}
+
+// clampListOffset does the scrolling for the list height already in
+// m.listH.
+func (m Model) clampListOffset() Model {
 	if m.listH <= 0 {
 		return m
 	}
-	lines, cursorLine := m.listLines()
+	lines, cursorStart, cursorEnd := m.listLines()
 	if len(lines) == 0 {
 		m.listOffset = 0
 		return m
@@ -850,16 +912,24 @@ func (m Model) scrollListIntoView() Model {
 			visible = 1
 		}
 	}
-	if cursorLine < m.listOffset {
-		m.listOffset = cursorLine
-	}
-	if cursorLine >= m.listOffset+visible {
-		m.listOffset = cursorLine - visible + 1
-	}
-	if m.listOffset < 0 {
-		m.listOffset = 0
-	}
+	m.listOffset = scrollOffset(m.listOffset, cursorStart, cursorEnd, visible)
 	return m
+}
+
+// scrollOffset moves offset as little as possible so that lines
+// start..end fit in a window of visible lines. A block taller than the
+// window keeps its first line in view.
+func scrollOffset(offset, start, end, visible int) int {
+	if end >= offset+visible {
+		offset = end - visible + 1
+	}
+	if start < offset {
+		offset = start
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return offset
 }
 
 func (m Model) loadDetail(url string) tea.Cmd {
@@ -880,29 +950,6 @@ func (m Model) loadChecks(url string) tea.Cmd {
 	return func() tea.Msg {
 		c, err := m.checksFn(m.ctx, url)
 		return checksLoadedMsg{url: url, checks: c, err: err}
-	}
-}
-
-// runBatch runs the pipeline against each URL in sequence, returning
-// the final reviewDoneMsg for the LAST PR. Intermediate results are
-// dropped silently — only the final status appears in the result pane.
-func (m Model) runBatch(ctx context.Context, urls []string) tea.Cmd {
-	return func() tea.Msg {
-		var last reviewDoneMsg
-		for _, u := range urls {
-			res, err := m.runPipe(ctx, u, func(pipeline.Event) {})
-			last = reviewDoneMsg{url: u, err: err}
-			if res != nil {
-				last.reviewID = res.ID
-				last.summary = res.Summary
-				last.aspects = res.Aspects
-				last.comments = res.Comments
-			}
-			if ctx.Err() != nil {
-				break
-			}
-		}
-		return last
 	}
 }
 

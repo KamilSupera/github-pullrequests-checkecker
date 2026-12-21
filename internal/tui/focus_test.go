@@ -34,8 +34,9 @@ func populatedModel(termW, termH int) Model {
 // Issue 1 regression: the rendered View must never exceed the terminal
 // height, even when a status message and/or active filter add footer rows.
 func TestView_NeverExceedsTermHeight(t *testing.T) {
-	for _, termH := range []int{40, 30, 24, 20} {
-		base := func() Model { return populatedModel(120, termH) }
+	for _, size := range [][2]int{{120, 40}, {120, 30}, {120, 24}, {120, 20}, {120, 16}, {80, 30}, {80, 20}, {80, 16}} {
+		termW, termH := size[0], size[1]
+		base := func() Model { return populatedModel(termW, termH) }
 		cases := map[string]Model{
 			"plain":  base(),
 			"status": func() Model { m := base(); m.statusMsg = "approving..."; return m }(),
@@ -44,7 +45,7 @@ func TestView_NeverExceedsTermHeight(t *testing.T) {
 		}
 		for name, m := range cases {
 			if h := lipgloss.Height(m.View()); h > termH {
-				t.Errorf("termH=%d %s: View height %d exceeds terminal height %d", termH, name, h, termH)
+				t.Errorf("%dx%d %s: View height %d exceeds terminal height %d", termW, termH, name, h, termH)
 			}
 		}
 	}

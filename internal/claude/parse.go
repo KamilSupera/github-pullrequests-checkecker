@@ -28,10 +28,6 @@ type Aspect struct {
 	Note   string `json:"note"`
 }
 
-var validSeverity = map[string]bool{
-	"blocker": true, "major": true, "minor": true, "nit": true,
-}
-
 var validAspectStatus = map[string]bool{
 	"ok": true, "issue": true, "missing": true, "n/a": true,
 }
@@ -65,16 +61,15 @@ func ParseReview(raw []byte) (*Review, error) {
 			return nil, fmt.Errorf("aspects[%d] invalid status %q", i, a.Status)
 		}
 	}
-	for i, c := range r.Comments {
+	for i := range r.Comments {
+		c := &r.Comments[i]
 		if c.Path == "" || c.Body == "" {
 			return nil, fmt.Errorf("comment[%d] missing path or body", i)
 		}
 		if c.Side != "LEFT" && c.Side != "RIGHT" {
 			return nil, fmt.Errorf("comment[%d] invalid side %q", i, c.Side)
 		}
-		if !validSeverity[c.Severity] {
-			return nil, fmt.Errorf("comment[%d] invalid severity %q", i, c.Severity)
-		}
+		c.Severity = strings.ToLower(strings.TrimSpace(c.Severity))
 	}
 	return &r, nil
 }
