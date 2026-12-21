@@ -2,7 +2,9 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,5 +165,25 @@ func TestPolishCharsInFilterAndTruncate(t *testing.T) {
 	}
 	if got := truncate("zażółć gęślą jaźń", 7); got != "zażółć…" {
 		t.Errorf("truncate = %q", got)
+	}
+}
+
+// The list is scrolled in Update but rendered in View, which may give it
+// fewer rows (header, footer). The cursor row must be on screen anyway.
+func TestList_CursorRowAlwaysRendered(t *testing.T) {
+	m := populatedModel(120, 20)
+	var prs []github.PR
+	for i := 1; i <= 30; i++ {
+		prs = append(prs, github.PR{Number: i, Title: "PR", URL: fmt.Sprintf("u%d", i), Repo: "org/repo"})
+	}
+	m.prsByTab = map[Tab][]github.PR{TabMine: prs}
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
+	m = next.(Model)
+	for i := 0; i < 29; i++ {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+		m = next.(Model)
+		if !strings.Contains(m.View(), "❯") {
+			t.Fatalf("after %d x j: cursor row is not rendered", i+1)
+		}
 	}
 }
