@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/cache"
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/github"
@@ -298,5 +299,69 @@ func TestQueuedReviewStartsWithItsOwnContext(t *testing.T) {
 	cmd() // run the pipeline command for u2
 	if got["u2"] != want {
 		t.Error("u2 ran with a different context than the one it was queued with")
+	}
+}
+
+// rowFor returns the list row of the PR with the given number.
+func rowFor(t *testing.T, m Model, number string) string {
+	t.Helper()
+	lines, _, _ := m.listLines()
+	for _, l := range lines {
+		if strings.Contains(l, "#"+number+" ") {
+			return l
+		}
+	}
+	t.Fatalf("no row for #%s", number)
+	return ""
+}
+
+func TestGutter_ShowsReviewState(t *testing.T) {
+	m := enqueueAll(runsModel(t, 5).WithMaxParallel(1), "u1", "u2")
+	m.results = map[string]*reviewDoneMsg{
+		"u3": {url: "u3", err: context.DeadlineExceeded},
+		"u4": {url: "u4", reviewID: 9},
+	}
+	m.bookmarks = &cache.BookmarkStore{URLs: map[string]bool{"u2": true, "u5": true}}
+	for number, want := range map[string]string{
+		"1": "▶", // running
+		"2": "⧗", // queued, and it outranks the bookmark star
+		"3": "!", // failed
+		"4": "✓", // result ready
+		"5": "★", // nothing in flight: the usual mark
+	} {
+		if row := rowFor(t, m, number); !strings.Contains(row, want) {
+			t.Errorf("row #%s = %q, want mark %q", number, row, want)
+		}
+	}
+	if row := rowFor(t, m, "2"); strings.Contains(row, "★") {
+		t.Errorf("queued row must show the queue mark instead of the star: %q", row)
+	}
+}
+
+func TestFooter_ShowsReviewQueue(t *testing.T) {
+	m := runsModel(t, 3).WithMaxParallel(1)
+	if strings.Contains(m.View(), "review queue:") {
+		t.Error("no queue line when nothing is in flight")
+	}
+	m = enqueueAll(m, "u1", "u2", "u3")
+	v := m.View()
+	if !strings.Contains(v, "review queue: 1 running · 2 queued") {
+		t.Errorf("view lacks the queue line:\n%s", v)
+	}
+	if h := lipgloss.Height(v); h > 40 {
+		t.Errorf("view is %d rows tall on a 40-row terminal", h)
+	}
+}
+
+func TestRightPane_QueuedAndCancelling(t *testing.T) {
+	m := enqueueAll(runsModel(t, 2).WithMaxParallel(1), "u1", "u2")
+	m.cursor = 1
+	if v := m.View(); !strings.Contains(v, "Queued for review") || strings.Contains(v, "Running review pipeline") {
+		t.Error("a queued PR must say it is queued, not running")
+	}
+	m.cursor = 0
+	m = update(m, key("q"))
+	if v := m.View(); !strings.Contains(v, "Cancelling review") {
+		t.Error("a cancelled PR must say it is being cancelled")
 	}
 }

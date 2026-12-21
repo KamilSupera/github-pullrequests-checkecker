@@ -137,6 +137,10 @@ func (m Model) chrome() (header, footer string, paneW, paneH int) {
 	if u := claude.SessionUsage(); u.Calls > 0 {
 		footer = renderUsageLine(u) + "\n" + footer
 	}
+	if len(m.runs) > 0 {
+		running, queued := m.runCounts()
+		footer = hint.Render(fmt.Sprintf("review queue: %d running · %d queued", running, queued)) + "\n" + footer
+	}
 	if m.statusMsg != "" {
 		footer = lipgloss.NewStyle().Foreground(colYellow).Render(m.statusMsg) + "\n" + footer
 	}
@@ -557,8 +561,19 @@ func (m Model) listLines() (lines []string, cursorStart, cursorEnd int) {
 			default: // seen
 				col1 = dim.Render("·")
 			}
+			// A review in flight or a result waiting to be read
+			// outranks the usual bookmark/reviewed mark.
+			run, res := m.runs[pr.URL], m.results[pr.URL]
 			var col2 string
 			switch {
+			case run != nil && run.running:
+				col2 = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Render(m.runGlyph())
+			case run != nil:
+				col2 = hint.Render("⧗")
+			case res != nil && res.err != nil:
+				col2 = errStyle.Render("!")
+			case res != nil:
+				col2 = lipgloss.NewStyle().Foreground(colGreen).Bold(true).Render("✓")
 			case st.bookmarked:
 				col2 = lipgloss.NewStyle().Foreground(colYellow).Render("★")
 			case st.reviewed:
@@ -1287,14 +1302,35 @@ func cleanCommentBody(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// runGlyph is the one-cell list mark of a running review: the spinner
+// frame, or a static mark when the spinner has no frame to give.
+func (m Model) runGlyph() string {
+	if g := m.spinner.View(); lipgloss.Width(g) == 1 {
+		return g
+	}
+	return "▶"
+}
+
 func (m Model) renderProgress(run *reviewRun) string {
+	head := lipgloss.NewStyle().Foreground(colMauve).Bold(true)
+	if !run.running {
+		running, _ := m.runCounts()
+		return head.Render("Queued for review") + "\n\n" +
+			hint.Render(fmt.Sprintf("Waiting for a free slot: %d of %d running.", running, m.parallelLimit())) + "\n\n" +
+			keyCap.Render("q") + " " + hint.Render("remove from queue")
+	}
 	var b strings.Builder
-	title := lipgloss.NewStyle().Foreground(colMauve).Bold(true).Render("Running review pipeline")
-	b.WriteString(title + " " + m.spinner.View() + "\n\n")
+	title := "Running review pipeline"
+	if run.canceled {
+		title = "Cancelling review"
+	}
+	b.WriteString(head.Render(title) + " " + m.spinner.View() + "\n\n")
 	for _, s := range run.steps {
 		b.WriteString(renderStepRow(m.spinner.View(), s) + "\n")
 	}
-	b.WriteString("\n" + keyCap.Render("q") + " " + hint.Render("cancel pipeline"))
+	if !run.canceled {
+		b.WriteString("\n" + keyCap.Render("q") + " " + hint.Render("cancel this review"))
+	}
 	return b.String()
 }
 
