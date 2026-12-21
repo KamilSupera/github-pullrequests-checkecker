@@ -139,6 +139,9 @@ func (m Model) View() string {
 	// are local mutations on the value receiver, and no-ops when nothing
 	// shrank.
 	m.listH = paneH
+	// Update scrolled the list against the unshrunk height; redo it for
+	// the rows actually rendered so the cursor row stays on screen.
+	m = m.scrollListIntoView()
 	m.resultH = paneH
 	m.diffVP.Height = paneH
 	m.checksVP.Height = paneH
