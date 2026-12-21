@@ -266,7 +266,7 @@ func (m Model) renderFooter() string {
 		if m.watching {
 			wLabel = "watch:on"
 		}
-		items = append(items, kh{"w", wLabel})
+		items = append(items, kh{"w", wLabel}, kh{"S/O", "sort:" + m.sortBy.label()})
 	}
 	var parts []string
 	for _, it := range items {

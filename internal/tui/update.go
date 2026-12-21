@@ -596,6 +596,17 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.statsVP.GotoTop()
 		return m, nil
 
+	case "S", "O":
+		// S steps through the sort fields, O flips the direction.
+		if key == "S" {
+			m.sortBy.field = (m.sortBy.field + 1) % sortFieldCount
+		} else {
+			m.sortBy.asc = !m.sortBy.asc
+		}
+		m = m.applySort()
+		m.statusMsg = m.sortBy.describe()
+		return m, nil
+
 	case "A":
 		// Open the agent picker, highlighting the current agent.
 		m.selectingAgent = true
