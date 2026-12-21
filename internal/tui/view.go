@@ -186,6 +186,9 @@ func (m Model) View() string {
 	// arriving), so clamp once more for the rows actually rendered.
 	m = m.clampListOffset()
 	m.resultH = paneH
+	// The cursor can land on a result by other routes than j/k (a tab
+	// switch, a reload), so never render from a stale offset.
+	m = m.clampResultOffset()
 	m.diffVP.Height = paneH
 	m.checksVP.Height = paneH
 	m.statsVP.Height = paneH
@@ -1425,7 +1428,7 @@ func (m Model) renderReviewResult(res *reviewDoneMsg) string {
 	b.WriteString("\n" + keyCap.Render("o") + " " + hint.Render("open in browser") + "  " +
 		keyCap.Render("⏎") + " " + hint.Render("re-review") + "  " +
 		keyCap.Render("Esc") + " " + hint.Render("close") + "  " +
-		keyCap.Render("j/k") + " " + hint.Render("next PR"))
+		keyCap.Render("j/k") + " " + hint.Render("scroll, then next PR"))
 	return b.String()
 }
 

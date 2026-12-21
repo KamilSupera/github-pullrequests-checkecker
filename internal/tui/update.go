@@ -397,7 +397,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// When the review-result pane is on screen for the current PR,
-	// j/k scroll it; Enter re-reviews; Esc dismisses.
+	// j/k scroll it and, at either end, move on to the neighbouring PR;
+	// Enter re-reviews; Esc dismisses. Keys it has no use for fall
+	// through to the list, so a result never has to be dismissed just
+	// to get past it.
 	if m.inResultView() {
 		switch key {
 		case "esc":
@@ -409,14 +412,18 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "q", "ctrl+c":
 			return m.tryQuit(key)
 		case "j", "down":
+			before := m.resultOffset
 			m.resultOffset++
 			m = m.clampResultOffset()
+			if m.resultOffset == before {
+				m = m.moveCursor(1) // already at the end
+			}
 			return m, nil
 		case "k", "up":
-			m.resultOffset--
-			if m.resultOffset < 0 {
-				m.resultOffset = 0
+			if m.resultOffset == 0 {
+				return m.moveCursor(-1), nil // already at the top
 			}
+			m.resultOffset--
 			return m, nil
 		case "J", "pgdown":
 			m.resultOffset += m.resultH - 1
@@ -450,7 +457,6 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m.openModelPicker(pr.URL), nil
 		}
-		return m, nil
 	}
 
 	switch key {
@@ -480,13 +486,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.commentsOffset++
 			m = m.clampCommentsOffset()
 		default: // focusList
-			prs := m.prsByTab[m.tab]
-			if m.cursor < len(prs)-1 {
-				m.cursor++
-				m.commentsOffset = 0
-				m.detailOffset = 0
-			}
-			m = m.scrollListIntoView()
+			m = m.moveCursor(1)
 		}
 		return m, nil
 
@@ -499,12 +499,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.commentsOffset--
 			m = m.clampCommentsOffset()
 		default: // focusList
-			if m.cursor > 0 {
-				m.cursor--
-				m.commentsOffset = 0
-				m.detailOffset = 0
-			}
-			m = m.scrollListIntoView()
+			m = m.moveCursor(-1)
 		}
 		return m, nil
 
@@ -773,6 +768,19 @@ func (m Model) inResultView() bool {
 		return false
 	}
 	return m.currentResult() != nil
+}
+
+// moveCursor moves the list cursor by delta rows, staying inside the
+// list, and starts the right pane of the new PR from its top.
+func (m Model) moveCursor(delta int) Model {
+	next := m.cursor + delta
+	if next >= 0 && next < len(m.prsByTab[m.tab]) {
+		m.cursor = next
+		m.commentsOffset = 0
+		m.detailOffset = 0
+		m.resultOffset = 0
+	}
+	return m.scrollListIntoView()
 }
 
 // clampResultOffset keeps m.resultOffset within [0, totalLines-visible].
