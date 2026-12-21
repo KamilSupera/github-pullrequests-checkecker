@@ -9,7 +9,20 @@
           "author": {"login": "demo-user"},
           "repository": {"nameWithOwner": "acme/web-dashboard"},
           "createdAt": "2026-05-27T09:14:00Z",
-          "updatedAt": "2026-05-29T08:02:00Z"
+          "updatedAt": "2026-05-29T08:02:00Z",
+          "reviewRequests": {
+            "nodes": [
+              {"requestedReviewer": {"__typename": "User", "login": "msmith"}},
+              {"requestedReviewer": {"__typename": "User", "login": "piotr"}}
+            ]
+          },
+          "reviews": {
+            "nodes": [
+              {"author": {"login": "anna"}, "state": "APPROVED"},
+              {"author": {"login": "msmith"}, "state": "CHANGES_REQUESTED"},
+              {"author": {"login": "demo-user"}, "state": "COMMENTED"}
+            ]
+          }
         },
         {
           "number": 57,
@@ -18,7 +31,17 @@
           "author": {"login": "demo-user"},
           "repository": {"nameWithOwner": "acme/web-dashboard"},
           "createdAt": "2026-05-28T13:40:00Z",
-          "updatedAt": "2026-05-29T07:55:00Z"
+          "updatedAt": "2026-05-29T07:55:00Z",
+          "reviewRequests": {
+            "nodes": [
+              {"requestedReviewer": {"__typename": "User", "login": "anna"}}
+            ]
+          },
+          "reviews": {
+            "nodes": [
+              {"author": {"login": "jdoe"}, "state": "COMMENTED"}
+            ]
+          }
         },
         {
           "number": 63,
@@ -27,7 +50,9 @@
           "author": {"login": "demo-user"},
           "repository": {"nameWithOwner": "acme/payments-api"},
           "createdAt": "2026-05-26T16:05:00Z",
-          "updatedAt": "2026-05-28T18:21:00Z"
+          "updatedAt": "2026-05-28T18:21:00Z",
+          "reviewRequests": {"nodes": []},
+          "reviews": {"nodes": []}
         }
       ]
     }
