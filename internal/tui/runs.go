@@ -168,6 +168,13 @@ func (m Model) cancelRun(url string) Model {
 	return m
 }
 
+// qCancelsReview reports whether q would cancel the review under the
+// cursor instead of quitting. Once a quit is pending, q confirms it.
+func (m Model) qCancelsReview() bool {
+	run := m.currentRun()
+	return run != nil && !run.canceled && !m.quitArmed
+}
+
 // tryQuit quits, unless reviews are in flight: quitting cancels them
 // all, so the first request only arms it and asks for a second.
 func (m Model) tryQuit(key string) (Model, tea.Cmd) {

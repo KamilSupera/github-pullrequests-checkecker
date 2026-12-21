@@ -173,9 +173,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case reviewDoneMsg:
 		run := m.runs[msg.url]
 		delete(m.runs, msg.url)
-		if run != nil && run.canceled {
+		if run != nil && run.canceled && msg.err != nil {
 			// The user cancelled it: its error is not a result. The
-			// slot it held is free now.
+			// slot it held is free now. A run that finished anyway
+			// posted its review, so that one is handled as a result.
 			m.statusMsg = "review cancelled: " + prLabel(msg.url)
 			return m.startQueued()
 		}
@@ -216,8 +217,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
-	if key != "q" && key != "ctrl+c" {
-		m.quitArmed = false // any other key withdraws a pending quit
+	if m.quitArmed && key != "q" && key != "ctrl+c" {
+		// Any other key withdraws a pending quit, and its prompt.
+		m.quitArmed = false
+		m.statusMsg = ""
 	}
 
 	// Filter input mode captures most keystrokes for typing the query.
@@ -470,8 +473,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "q", "ctrl+c":
 		// q on a PR under review cancels that review; anywhere else
 		// (and Ctrl+C everywhere) it is a request to quit.
-		if run := m.currentRun(); key == "q" && run != nil && !run.canceled {
-			return m.cancelRun(run.url), nil
+		if m.qCancelsReview() && key == "q" {
+			return m.cancelRun(m.currentRun().url), nil
 		}
 		return m.tryQuit(key)
 

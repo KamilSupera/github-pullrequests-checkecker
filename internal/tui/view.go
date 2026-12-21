@@ -137,12 +137,19 @@ func (m Model) chrome() (header, footer string, paneW, paneH int) {
 	if u := claude.SessionUsage(); u.Calls > 0 {
 		footer = renderUsageLine(u) + "\n" + footer
 	}
+	// One-line notices are clipped to the terminal: a wrapped line would
+	// push the view one row past the screen. One cell goes to the margin.
+	lineW := m.termW - 1
+	if m.termW <= 0 {
+		lineW = 1 << 10 // not sized yet
+	}
 	if len(m.runs) > 0 {
 		running, queued := m.runCounts()
-		footer = hint.Render(fmt.Sprintf("review queue: %d running · %d queued", running, queued)) + "\n" + footer
+		queue := fmt.Sprintf("review queue: %d running · %d queued", running, queued)
+		footer = hint.Render(truncate(queue, lineW)) + "\n" + footer
 	}
 	if m.statusMsg != "" {
-		footer = lipgloss.NewStyle().Foreground(colYellow).Render(m.statusMsg) + "\n" + footer
+		footer = lipgloss.NewStyle().Foreground(colYellow).Render(truncate(m.statusMsg, lineW)) + "\n" + footer
 	}
 	if m.filtering || m.filter != "" {
 		footer = m.renderFilterLine() + "\n" + footer
@@ -278,6 +285,9 @@ func (m Model) renderFooter() string {
 			{"A", "agent"},
 			{"r", "refresh"},
 			{"q", "quit"},
+		}
+		if m.qCancelsReview() {
+			items[len(items)-1].help = "cancel review"
 		}
 		wLabel := "watch:off"
 		if m.watching {
