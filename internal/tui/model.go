@@ -80,8 +80,11 @@ type Model struct {
 	loadingDetail map[string]bool
 	loadingDiff   map[string]bool
 
-	runs    map[string]*reviewRun     // reviews in flight, by PR URL
-	results map[string]*reviewDoneMsg // finished, not yet dismissed
+	runs        map[string]*reviewRun     // queued or running, by PR URL
+	queue       []string                  // URLs waiting for a slot, oldest first
+	results     map[string]*reviewDoneMsg // finished, not yet dismissed
+	maxParallel int                       // reviews allowed at once; see parallelLimit
+	quitArmed   bool                      // a quit was requested while reviews run
 
 	viewingDiff bool
 	diffVP      viewport.Model

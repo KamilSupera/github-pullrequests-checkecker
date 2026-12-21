@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/KamilSupera/github-pullrequests-checkecker/internal/cache"
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/github"
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/pipeline"
 )
@@ -36,8 +39,8 @@ func update(m Model, msg any) Model {
 
 func TestProgress_GoesToItsOwnPR(t *testing.T) {
 	m := runsModel(t, 2)
-	m, _ = m.startRun("u1")
-	m, _ = m.startRun("u2")
+	m, _ = m.enqueue("u1")
+	m, _ = m.enqueue("u2")
 
 	m = update(m, progressMsg{url: "u2", step: "diff", status: "start", note: "fetching"})
 	m = update(m, progressMsg{url: "u2", step: "diff", status: "done", note: "fetched"})
@@ -54,8 +57,8 @@ func TestProgress_GoesToItsOwnPR(t *testing.T) {
 
 func TestReviewDone_StoresResultForThatPR(t *testing.T) {
 	m := runsModel(t, 2)
-	m, _ = m.startRun("u1")
-	m, _ = m.startRun("u2")
+	m, _ = m.enqueue("u1")
+	m, _ = m.enqueue("u2")
 
 	m = update(m, reviewDoneMsg{url: "u1", reviewID: 5, summary: "fine"})
 
@@ -80,7 +83,7 @@ func TestReviewDone_StoresResultForThatPR(t *testing.T) {
 // happens to be running.
 func TestRightPane_FollowsTheCursor(t *testing.T) {
 	m := runsModel(t, 2)
-	m, _ = m.startRun("u1")
+	m, _ = m.enqueue("u1")
 	m = update(m, progressMsg{url: "u1", step: "diff", status: "start", note: "fetching unified diff"})
 
 	if v := m.View(); !strings.Contains(v, "Running review pipeline") || !strings.Contains(v, "fetching unified diff") {
@@ -108,5 +111,192 @@ func TestResultView_ShowsAndDismissesPerPR(t *testing.T) {
 	m.cursor = 1
 	if v := m.View(); !strings.Contains(v, "#22 posted") {
 		t.Error("cursor on u2 must show u2's result")
+	}
+}
+
+func counts(m Model) (running, queued int) { return m.runCounts() }
+
+func enqueueAll(m Model, urls ...string) Model {
+	for _, u := range urls {
+		m, _ = m.enqueue(u)
+	}
+	return m
+}
+
+func TestQueue_RunsAtMostThreeAtOnce(t *testing.T) {
+	m := enqueueAll(runsModel(t, 5), "u1", "u2", "u3", "u4", "u5")
+	if r, q := counts(m); r != 3 || q != 2 {
+		t.Fatalf("running=%d queued=%d, want 3 and 2", r, q)
+	}
+	for _, u := range []string{"u1", "u2", "u3"} {
+		if !m.runs[u].running {
+			t.Errorf("%s should be running", u)
+		}
+	}
+	if len(m.queue) != 2 || m.queue[0] != "u4" || m.queue[1] != "u5" {
+		t.Errorf("queue = %v, want [u4 u5]", m.queue)
+	}
+}
+
+func TestQueue_NextStartsWhenOneFinishes(t *testing.T) {
+	m := enqueueAll(runsModel(t, 5), "u1", "u2", "u3", "u4", "u5")
+	next, cmd := m.Update(reviewDoneMsg{url: "u2", reviewID: 7})
+	m = next.(Model)
+	if cmd == nil {
+		t.Error("finishing a review must start the next queued one")
+	}
+	if !m.runs["u4"].running || m.runs["u5"].running {
+		t.Errorf("u4 must start and u5 keep waiting: u4=%v u5=%v", m.runs["u4"].running, m.runs["u5"].running)
+	}
+	if r, q := counts(m); r != 3 || q != 1 {
+		t.Errorf("running=%d queued=%d, want 3 and 1", r, q)
+	}
+}
+
+func TestQueue_LimitIsConfigurable(t *testing.T) {
+	m := enqueueAll(runsModel(t, 3).WithMaxParallel(1), "u1", "u2", "u3")
+	if r, q := counts(m); r != 1 || q != 2 {
+		t.Errorf("limit 1: running=%d queued=%d, want 1 and 2", r, q)
+	}
+	for in, want := range map[int]int{0: 1, -4: 1, 2: 2, 3: 3, 9: 3} {
+		if got := (Model{}).WithMaxParallel(in).parallelLimit(); got != want {
+			t.Errorf("WithMaxParallel(%d) limit = %d, want %d", in, got, want)
+		}
+	}
+	if got := (Model{}).parallelLimit(); got != 3 {
+		t.Errorf("default limit = %d, want 3", got)
+	}
+}
+
+func TestQueue_SamePRIsNotQueuedTwice(t *testing.T) {
+	m := enqueueAll(runsModel(t, 2), "u1", "u1")
+	if len(m.runs) != 1 {
+		t.Errorf("runs = %d, want 1", len(m.runs))
+	}
+}
+
+func TestEnter_QueuesAReviewWhileAnotherRuns(t *testing.T) {
+	m := enqueueAll(runsModel(t, 2), "u1")
+	m.cursor = 1
+	m = update(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !m.selectingModel {
+		t.Fatal("Enter must open the model picker even while another review runs")
+	}
+	m = update(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.runs["u2"] == nil || !m.runs["u2"].running {
+		t.Errorf("u2 must be running next to u1: %+v", m.runs["u2"])
+	}
+}
+
+func TestEnter_DoesNotRestartARunningReview(t *testing.T) {
+	m := enqueueAll(runsModel(t, 1), "u1")
+	m = update(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.selectingModel {
+		t.Error("Enter on a PR that is already under review must not open the picker")
+	}
+}
+
+func TestCancel_QueuedReviewIsRemovedAtOnce(t *testing.T) {
+	m := enqueueAll(runsModel(t, 2).WithMaxParallel(1), "u1", "u2")
+	m.cursor = 1 // u2, queued
+	next, cmd := m.Update(key("q"))
+	m = next.(Model)
+	if cmd != nil {
+		t.Error("q on a queued review must not quit")
+	}
+	if m.runs["u2"] != nil || len(m.queue) != 0 {
+		t.Errorf("u2 must leave the queue: runs=%v queue=%v", m.runs["u2"], m.queue)
+	}
+	if m.runs["u1"] == nil || !m.runs["u1"].running {
+		t.Error("u1 must keep running")
+	}
+}
+
+func TestCancel_RunningReviewHoldsItsSlotUntilItEnds(t *testing.T) {
+	m := enqueueAll(runsModel(t, 2).WithMaxParallel(1), "u1", "u2")
+	ctx := m.runs["u1"].ctx
+	m = update(m, key("q")) // cursor is on u1
+	if !m.runs["u1"].canceled || ctx.Err() == nil {
+		t.Fatal("q must cancel the review under the cursor")
+	}
+	if m.runs["u2"].running {
+		t.Error("u2 must wait until u1's process has ended")
+	}
+	m = update(m, reviewDoneMsg{url: "u1", err: context.Canceled})
+	if m.runs["u1"] != nil || m.results["u1"] != nil {
+		t.Error("a cancelled review leaves no run and no result")
+	}
+	if !m.runs["u2"].running {
+		t.Error("u2 must start once the slot is free")
+	}
+}
+
+func isQuit(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	_, ok := cmd().(tea.QuitMsg)
+	return ok
+}
+
+func TestQuit_AsksTwiceWhileReviewsRun(t *testing.T) {
+	m := enqueueAll(runsModel(t, 2), "u1")
+	m.cursor = 1 // a PR without a run
+	next, cmd := m.Update(key("q"))
+	m = next.(Model)
+	if isQuit(cmd) {
+		t.Fatal("the first q must not quit while a review runs")
+	}
+	if !strings.Contains(m.statusMsg, "again") {
+		t.Errorf("status must ask for a second q: %q", m.statusMsg)
+	}
+	if _, cmd = m.Update(key("q")); !isQuit(cmd) {
+		t.Error("the second q must quit")
+	}
+
+	// Any other key in between withdraws the request.
+	m = update(m, key("j"))
+	if _, cmd = m.Update(key("q")); isQuit(cmd) {
+		t.Error("q after another key must ask again")
+	}
+}
+
+func TestQuit_IsImmediateWithoutReviews(t *testing.T) {
+	if _, cmd := runsModel(t, 1).Update(key("q")); !isQuit(cmd) {
+		t.Error("q must quit at once when nothing runs")
+	}
+}
+
+func TestBatch_QueuesEveryBookmarkOnce(t *testing.T) {
+	m := runsModel(t, 4)
+	m.bookmarks = &cache.BookmarkStore{URLs: map[string]bool{"u1": true, "u2": true, "u3": true, "u4": true}}
+	m = update(m, key("B"))
+	if r, q := counts(m); r != 3 || q != 1 {
+		t.Fatalf("running=%d queued=%d, want 3 and 1", r, q)
+	}
+	m = update(m, key("B"))
+	if len(m.runs) != 4 {
+		t.Errorf("a second B must not queue anything twice: %d runs", len(m.runs))
+	}
+}
+
+// A review that waits in the queue starts with the context made when it
+// was queued, which is what carries its agent and model.
+func TestQueuedReviewStartsWithItsOwnContext(t *testing.T) {
+	m := runsModel(t, 2).WithMaxParallel(1)
+	got := map[string]context.Context{}
+	m.runPipe = func(ctx context.Context, url string, emit func(pipeline.Event)) (*pipeline.Result, error) {
+		got[url] = ctx
+		return &pipeline.Result{ID: 1}, nil
+	}
+	m = enqueueAll(m, "u1", "u2")
+	want := m.runs["u2"].ctx
+	_, cmd := m.Update(reviewDoneMsg{url: "u1", reviewID: 1})
+	if cmd == nil {
+		t.Fatal("u2 must start")
+	}
+	cmd() // run the pipeline command for u2
+	if got["u2"] != want {
+		t.Error("u2 ran with a different context than the one it was queued with")
 	}
 }

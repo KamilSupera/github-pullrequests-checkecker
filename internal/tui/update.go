@@ -171,11 +171,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case reviewDoneMsg:
+		run := m.runs[msg.url]
 		delete(m.runs, msg.url)
+		if run != nil && run.canceled {
+			// The user cancelled it: its error is not a result. The
+			// slot it held is free now.
+			m.statusMsg = "review cancelled: " + prLabel(msg.url)
+			return m.startQueued()
+		}
 		if m.results == nil {
 			m.results = map[string]*reviewDoneMsg{}
 		}
 		m.results[msg.url] = &msg
+		if cur, ok := m.currentPR(); !ok || cur.URL != msg.url {
+			// The result pane only shows for the PR under the cursor,
+			// so say that something finished elsewhere.
+			m.statusMsg = "review finished: " + prLabel(msg.url)
+			if msg.err != nil {
+				m.statusMsg = "review failed: " + prLabel(msg.url)
+			}
+		}
 		if msg.err == nil && msg.reviewID != 0 {
 			cache.AppendHistory(cache.HistoryEntry{
 				When:     time.Now(),
@@ -189,7 +204,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.reviewed[msg.url] = true
 		}
-		return m, nil
+		return m.startQueued()
 
 	}
 
@@ -201,6 +216,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+	if key != "q" && key != "ctrl+c" {
+		m.quitArmed = false // any other key withdraws a pending quit
+	}
 
 	// Filter input mode captures most keystrokes for typing the query.
 	if m.filtering {
@@ -241,8 +259,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.viewingDiff = false
 			return m, nil
 		case "q", "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		case "n":
 			if pr, ok := m.currentPR(); ok {
 				if diff, cached := m.diffs[pr.URL]; cached {
@@ -286,8 +303,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.viewingChecks = false
 			return m, nil
 		case "q", "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		}
 		var cmd tea.Cmd
 		m.checksVP, cmd = m.checksVP.Update(msg)
@@ -300,8 +316,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.viewingStats = false
 			return m, nil
 		case "q", "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		}
 		var cmd tea.Cmd
 		m.statsVP, cmd = m.statsVP.Update(msg)
@@ -316,8 +331,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.selectingAgent = false
 			return m, nil
 		case "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		case "j", "down":
 			if m.agentChoice < len(agents)-1 {
 				m.agentChoice++
@@ -353,8 +367,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.pendingReview = ""
 			return m, nil
 		case "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		case "j", "down":
 			if m.modelChoice < len(models)-1 {
 				m.modelChoice++
@@ -372,7 +385,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.pendingReview = ""
 			m.resultOffset = 0
 			m.statusMsg = "model: " + claude.ModelName()
-			return m.startRun(url)
+			var cmd tea.Cmd
+			m, cmd = m.enqueue(url)
+			if run := m.runs[url]; run != nil && !run.running {
+				running, _ := m.runCounts()
+				m.statusMsg = fmt.Sprintf("queued behind %d running review(s), model: %s", running, claude.ModelName())
+			}
+			return m, cmd
 		}
 		return m, nil
 	}
@@ -388,8 +407,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.resultOffset = 0
 			return m, nil
 		case "q", "ctrl+c":
-			m.cancel()
-			return m, tea.Quit
+			return m.tryQuit(key)
 		case "j", "down":
 			m.resultOffset++
 			m = m.clampResultOffset()
@@ -438,15 +456,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key {
 
 	case "q", "ctrl+c":
-		if len(m.runs) > 0 {
-			for url, run := range m.runs {
-				run.cancel()
-				delete(m.runs, url)
-			}
-			return m, nil
+		// q on a PR under review cancels that review; anywhere else
+		// (and Ctrl+C everywhere) it is a request to quit.
+		if run := m.currentRun(); key == "q" && run != nil && !run.canceled {
+			return m.cancelRun(run.url), nil
 		}
-		m.cancel()
-		return m, tea.Quit
+		return m.tryQuit(key)
 
 	case "l", "right":
 		m.focus = (m.focus + 1) % 3
@@ -640,23 +655,27 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.statusMsg = "no bookmarks to batch-review"
 			return m, nil
 		}
-		if len(m.runs) > 0 {
-			return m, nil
-		}
 		urls := make([]string, 0, len(m.bookmarks.URLs))
 		for u := range m.bookmarks.URLs {
-			urls = append(urls, u)
+			if m.runs[u] == nil {
+				urls = append(urls, u)
+			}
+		}
+		if len(urls) == 0 {
+			m.statusMsg = "every bookmark is already under review"
+			return m, nil
 		}
 		sort.Strings(urls)
-		// One run per bookmark, executed one after another.
+		// Every bookmark goes through the shared queue, so the batch
+		// respects the parallel limit like any other review.
 		cmds := make([]tea.Cmd, 0, len(urls))
 		for _, u := range urls {
 			var cmd tea.Cmd
-			m, cmd = m.startRun(u)
+			m, cmd = m.enqueue(u)
 			cmds = append(cmds, cmd)
 		}
-		m.statusMsg = fmt.Sprintf("batch-reviewing %d bookmark(s)...", len(urls))
-		return m, tea.Sequence(cmds...)
+		m.statusMsg = fmt.Sprintf("queued %d bookmark(s) for review", len(urls))
+		return m, tea.Batch(cmds...)
 
 	case "c":
 		pr, ok := m.currentPR()
@@ -718,11 +737,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "enter":
-		if len(m.runs) > 0 {
-			return m, nil
-		}
 		pr, ok := m.currentPR()
 		if !ok {
+			return m, nil
+		}
+		if m.runs[pr.URL] != nil {
+			m.statusMsg = "already under review: " + prLabel(pr.URL)
 			return m, nil
 		}
 		return m.openModelPicker(pr.URL), nil

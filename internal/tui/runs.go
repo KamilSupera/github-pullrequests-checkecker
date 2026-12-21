@@ -2,17 +2,29 @@ package tui
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/claude"
 )
 
-// reviewRun is one review pipeline in flight, keyed by its PR URL.
+// maxParallelLimit is the most reviews that may run at the same time.
+const maxParallelLimit = 3
+
+// reviewRun is one review that is queued or running, keyed by its PR
+// URL.
 type reviewRun struct {
-	url    string
-	cancel context.CancelFunc
-	steps  []stepRec // progress so far, one row per pipeline step
+	url string
+	// ctx is made when the review is queued. It carries the agent and
+	// model selected at that moment, so a review that waits still runs
+	// with what was picked for it.
+	ctx      context.Context
+	cancel   context.CancelFunc
+	running  bool      // false while it waits in the queue
+	canceled bool      // cancel requested; the process is still ending
+	steps    []stepRec // progress so far, one row per pipeline step
 }
 
 // addStep records a progress event. A finishing event replaces the
@@ -49,14 +61,121 @@ func (m Model) currentResult() *reviewDoneMsg {
 	return m.results[pr.URL]
 }
 
-// startRun starts the pipeline for url with the agent and model that
-// are selected right now. An earlier result for the same PR is dropped.
-func (m Model) startRun(url string) (Model, tea.Cmd) {
+// WithMaxParallel sets how many reviews may run at once, clamped to
+// 1..maxParallelLimit.
+func (m Model) WithMaxParallel(n int) Model {
+	if n < 1 {
+		n = 1
+	}
+	if n > maxParallelLimit {
+		n = maxParallelLimit
+	}
+	m.maxParallel = n
+	return m
+}
+
+// parallelLimit is the effective limit; a Model that never had one set
+// gets the maximum.
+func (m Model) parallelLimit() int {
+	if m.maxParallel < 1 {
+		return maxParallelLimit
+	}
+	return m.maxParallel
+}
+
+// runCounts reports how many reviews are running and how many wait.
+func (m Model) runCounts() (running, queued int) {
+	for _, run := range m.runs {
+		if run.running {
+			running++
+		} else {
+			queued++
+		}
+	}
+	return
+}
+
+// prLabel names a PR in status messages: "#123" when the URL is a pull
+// request URL, the URL itself otherwise.
+func prLabel(url string) string {
+	if i := strings.LastIndex(url, "/pull/"); i >= 0 {
+		return "#" + url[i+len("/pull/"):]
+	}
+	return url
+}
+
+// enqueue puts a review of url in the queue with the agent and model
+// selected right now, and starts it if a slot is free. A PR that is
+// already queued or running is left alone; an earlier result for it is
+// dropped.
+func (m Model) enqueue(url string) (Model, tea.Cmd) {
 	if m.runs == nil {
 		m.runs = map[string]*reviewRun{}
 	}
+	if m.runs[url] != nil {
+		m.statusMsg = "already under review: " + prLabel(url)
+		return m, nil
+	}
 	delete(m.results, url)
 	ctx, cancel := context.WithCancel(claude.PinSelection(m.ctx))
-	m.runs[url] = &reviewRun{url: url, cancel: cancel}
-	return m, m.runPipeline(ctx, url)
+	m.runs[url] = &reviewRun{url: url, ctx: ctx, cancel: cancel}
+	m.queue = append(m.queue, url)
+	return m.startQueued()
+}
+
+// startQueued starts waiting reviews, oldest first, while fewer than
+// the limit are running. Call it whenever a review is queued or ends.
+func (m Model) startQueued() (Model, tea.Cmd) {
+	running, _ := m.runCounts()
+	var cmds []tea.Cmd
+	for running < m.parallelLimit() && len(m.queue) > 0 {
+		url := m.queue[0]
+		m.queue = m.queue[1:]
+		run := m.runs[url]
+		if run == nil {
+			continue
+		}
+		run.running = true
+		running++
+		cmds = append(cmds, m.runPipeline(run.ctx, url))
+	}
+	return m, tea.Batch(cmds...)
+}
+
+// cancelRun cancels the review of url. One that still waits leaves the
+// queue at once. One that runs keeps its slot until its process has
+// ended (reviewDoneMsg), so the limit holds while it winds down.
+func (m Model) cancelRun(url string) Model {
+	run := m.runs[url]
+	if run == nil {
+		return m
+	}
+	run.cancel()
+	if run.running {
+		run.canceled = true
+		m.statusMsg = "cancelling review: " + prLabel(url)
+		return m
+	}
+	delete(m.runs, url)
+	queue := make([]string, 0, len(m.queue))
+	for _, u := range m.queue {
+		if u != url {
+			queue = append(queue, u)
+		}
+	}
+	m.queue = queue
+	m.statusMsg = "removed from the review queue: " + prLabel(url)
+	return m
+}
+
+// tryQuit quits, unless reviews are in flight: quitting cancels them
+// all, so the first request only arms it and asks for a second.
+func (m Model) tryQuit(key string) (Model, tea.Cmd) {
+	if len(m.runs) > 0 && !m.quitArmed {
+		m.quitArmed = true
+		m.statusMsg = fmt.Sprintf("%d review(s) in progress: press %s again to cancel them and quit", len(m.runs), key)
+		return m, nil
+	}
+	m.cancel()
+	return m, tea.Quit
 }
