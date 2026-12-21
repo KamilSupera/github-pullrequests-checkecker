@@ -365,3 +365,65 @@ func TestRightPane_QueuedAndCancelling(t *testing.T) {
 		t.Error("a cancelled PR must say it is being cancelled")
 	}
 }
+
+// q can land after the pipeline already posted the review. The review
+// exists on GitHub then, so the app must not call it cancelled.
+func TestCancel_ReviewThatStillGotPostedKeepsItsResult(t *testing.T) {
+	m := enqueueAll(runsModel(t, 1), "u1")
+	m = update(m, key("q"))
+	m = update(m, reviewDoneMsg{url: "u1", reviewID: 9, summary: "posted anyway"})
+	if res := m.results["u1"]; res == nil || res.reviewID != 9 {
+		t.Errorf("a posted review must keep its result, got %+v", res)
+	}
+	if !m.reviewed["u1"] {
+		t.Error("a posted review must mark the PR reviewed")
+	}
+}
+
+func TestQuit_SecondKeyQuitsEvenOnAPRUnderReview(t *testing.T) {
+	m := enqueueAll(runsModel(t, 1), "u1") // cursor is on u1
+	m = update(m, tea.KeyMsg{Type: tea.KeyCtrlC})
+	if !strings.Contains(m.statusMsg, "again") {
+		t.Fatalf("Ctrl+C must ask for confirmation: %q", m.statusMsg)
+	}
+	next, cmd := m.Update(key("q"))
+	if !isQuit(cmd) {
+		t.Error("q after the prompt must quit, not cancel the review under the cursor")
+	}
+	if ctx := next.(Model).runs["u1"].ctx; ctx.Err() == nil {
+		t.Error("quitting must cancel the reviews in flight")
+	}
+}
+
+func TestQuit_PromptGoesAwayWhenWithdrawn(t *testing.T) {
+	m := enqueueAll(runsModel(t, 3), "u1")
+	m.cursor = 1
+	m = update(m, key("q"))
+	m = update(m, key("j"))
+	if strings.Contains(m.statusMsg, "again") {
+		t.Errorf("another key withdraws the quit, so the prompt must go: %q", m.statusMsg)
+	}
+}
+
+func TestQuit_PromptFitsANarrowTerminal(t *testing.T) {
+	m := enqueueAll(runsModel(t, 2), "u1")
+	m.termW, m.termH = 50, 30
+	m.cursor = 1
+	m = update(m, key("q"))
+	// A line wider than the terminal wraps there and pushes the view
+	// one row past the screen.
+	if w := lipgloss.Width(m.View()); w > 50 {
+		t.Errorf("widest line is %d cells on a 50-column terminal", w)
+	}
+}
+
+func TestFooter_SaysWhatQDoes(t *testing.T) {
+	m := enqueueAll(runsModel(t, 2), "u1")
+	if f := m.renderFooter(); !strings.Contains(f, "cancel review") {
+		t.Errorf("on a PR under review q cancels it, the footer must say so:\n%s", f)
+	}
+	m.cursor = 1
+	if f := m.renderFooter(); strings.Contains(f, "cancel review") || !strings.Contains(f, "quit") {
+		t.Errorf("on another PR q quits:\n%s", f)
+	}
+}
