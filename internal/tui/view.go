@@ -559,23 +559,36 @@ func (m Model) listLines() (lines []string, cursorStart, cursorEnd int) {
 			}
 			marker := col1 + col2
 			dateStr := fmtPRDate(pr.CreatedAt)
+			numStr := fmt.Sprintf("#%d", pr.Number)
+			// The title gets its usual budget, less whatever the row has
+			// no room for: cursor 2 + gutter 2 + date 6 + space + number
+			// + space come first. An overflowing row would be wrapped by
+			// the pane and throw the scroll maths off.
+			titleMax := titleW - 2
+			if room := paneW - 1 - (12 + len(numStr)); room < titleMax {
+				titleMax = room
+			}
+			titleText := ""
+			if titleMax >= 1 {
+				titleText = truncate(pr.Title, titleMax)
+			}
 			var prefix, date, num, title string
 			if active {
 				prefix = cursorStyle.Render("❯ ")
 				date = lipgloss.NewStyle().Foreground(colSubtext).Render(dateStr)
-				num = prNumStyle.Render(fmt.Sprintf("#%d", pr.Number))
-				title = prTitle.Bold(true).Render(truncate(pr.Title, titleW-2))
+				num = prNumStyle.Render(numStr)
+				title = prTitle.Bold(true).Render(titleText)
 				cursorStart, cursorEnd = len(lines), len(lines)
 			} else if isNew {
 				prefix = "  "
 				date = lipgloss.NewStyle().Foreground(colSubtext).Render(dateStr)
-				num = lipgloss.NewStyle().Foreground(colFG).Render(fmt.Sprintf("#%d", pr.Number))
-				title = lipgloss.NewStyle().Foreground(colFG).Render(truncate(pr.Title, titleW-2))
+				num = lipgloss.NewStyle().Foreground(colFG).Render(numStr)
+				title = lipgloss.NewStyle().Foreground(colFG).Render(titleText)
 			} else {
 				prefix = "  "
 				date = dim.Render(dateStr)
-				num = dim.Render(fmt.Sprintf("#%d", pr.Number))
-				title = dim.Render(truncate(pr.Title, titleW-2))
+				num = dim.Render(numStr)
+				title = dim.Render(titleText)
 			}
 			lines = append(lines, fmt.Sprintf("%s%s%s %s %s", prefix, marker, date, num, title))
 			metaStyle := dim
