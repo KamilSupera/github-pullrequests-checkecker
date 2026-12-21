@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 	"time"
 
@@ -134,9 +133,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					notifyChanges(msg.tab, cache.DetectChanges(old, msg.prs))
 				}
 			}
-			sort.Slice(msg.prs, func(i, j int) bool {
-				return msg.prs[i].UpdatedAt > msg.prs[j].UpdatedAt
-			})
+			sortPRs(msg.prs, m.sortBy)
 			m.prsByTab[msg.tab] = msg.prs
 			cache.Save(tabCacheKey(msg.tab), msg.prs)
 		}

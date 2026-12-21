@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -741,8 +740,8 @@ type repoGroup struct {
 
 // groupByRepo returns prs grouped by Repo, preserving the input order
 // of PRs within each group. Group order is the order in which each
-// repo first appeared in the slice — which, since prs is sorted by
-// UpdatedAt desc, places the recently-updated repo first.
+// repo first appeared in the slice, so the repo holding the first PR
+// of the current sort order comes first.
 func groupByRepo(prs []github.PR) []repoGroup {
 	idx := map[string]int{}
 	var groups []repoGroup
@@ -757,13 +756,6 @@ func groupByRepo(prs []github.PR) []repoGroup {
 		}
 		idx[key] = len(groups)
 		groups = append(groups, repoGroup{name: key, prs: []github.PR{pr}})
-	}
-	// Sort PRs within each group by UpdatedAt desc (re-sort because
-	// caller's outer sort already did this — kept here for clarity).
-	for i := range groups {
-		sort.SliceStable(groups[i].prs, func(a, b int) bool {
-			return groups[i].prs[a].UpdatedAt > groups[i].prs[b].UpdatedAt
-		})
 	}
 	return groups
 }

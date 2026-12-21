@@ -71,6 +71,7 @@ type Model struct {
 	prsByTab map[Tab][]github.PR
 	loadErr  map[Tab]error
 	cursor   int
+	sortBy   sortMode // order of the PR list
 
 	focus focusArea // which box (list/detail/comments) has focus
 
@@ -144,6 +145,7 @@ func NewModel(loader loaderFn, df detailFn, dfn diffFn, cf checksFn, qr quickRev
 	// while the background fetches run.
 	for _, t := range []Tab{TabMine, TabReview, TabMentioned} {
 		if s := cache.Load(tabCacheKey(t)); s != nil {
+			sortPRs(s.PRs, sortMode{})
 			prsByTab[t] = s.PRs
 		}
 	}
