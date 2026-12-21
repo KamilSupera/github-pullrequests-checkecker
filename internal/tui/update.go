@@ -137,6 +137,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			sortPRs(msg.prs, m.sortBy)
 			m.prsByTab[msg.tab] = msg.prs
 			cache.Save(tabCacheKey(msg.tab), msg.prs)
+			m = m.pruneResults()
 		}
 		m = m.scrollListIntoView()
 		return m, nil
@@ -183,14 +184,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.results == nil {
 			m.results = map[string]*reviewDoneMsg{}
 		}
-		m.results[msg.url] = &msg
-		if cur, ok := m.currentPR(); !ok || cur.URL != msg.url {
+		switch cur, ok := m.currentPR(); {
+		case m.unreachable(msg.url):
+			// No row can show this result (the PR was merged or closed
+			// meanwhile), so the status line carries the outcome.
+			m.statusMsg = fmt.Sprintf("review posted for %s, which is no longer in the list", prLabel(msg.url))
+			if msg.err != nil {
+				m.statusMsg = fmt.Sprintf("review failed for %s (no longer in the list): %v", prLabel(msg.url), msg.err)
+			}
+		case !ok || cur.URL != msg.url:
 			// The result pane only shows for the PR under the cursor,
 			// so say that something finished elsewhere.
+			m.results[msg.url] = &msg
 			m.statusMsg = "review finished: " + prLabel(msg.url)
 			if msg.err != nil {
 				m.statusMsg = "review failed: " + prLabel(msg.url)
 			}
+		default:
+			m.results[msg.url] = &msg
 		}
 		if msg.err == nil && msg.reviewID != 0 {
 			cache.AppendHistory(cache.HistoryEntry{

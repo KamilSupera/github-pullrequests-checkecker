@@ -168,6 +168,34 @@ func (m Model) cancelRun(url string) Model {
 	return m
 }
 
+// unreachable reports whether no tab lists url any more, so no row can
+// show its result. A tab without a list is still loading or failed to
+// load; the PR may be in that one, so the answer is then no.
+func (m Model) unreachable(url string) bool {
+	for _, tab := range []Tab{TabMine, TabReview, TabMentioned} {
+		prs := m.prsByTab[tab]
+		if prs == nil {
+			return false
+		}
+		for _, pr := range prs {
+			if pr.URL == url {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// pruneResults drops the results of PRs that left every tab.
+func (m Model) pruneResults() Model {
+	for url := range m.results {
+		if m.unreachable(url) {
+			delete(m.results, url)
+		}
+	}
+	return m
+}
+
 // cancelAll cancels every review that is queued or running. It is the
 // only way to reach a review whose PR is not in the visible list.
 func (m Model) cancelAll() Model {
