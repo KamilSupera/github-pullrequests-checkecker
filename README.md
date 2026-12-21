@@ -28,6 +28,8 @@ https://github.com/user-attachments/assets/3203ce5e-6b75-4a7f-956f-cc453ca0255e
 - **Quick-approve** that posts an `LGTM` approval without leaving the list.
 - **Bookmarks** and **batch review** to queue several PRs and review them in a row.
 - **Filter** the list by title, repo, branch, or author.
+- **Sort** the list by last update, creation date, or PR number, newest or oldest first. The
+  choice is remembered between launches.
 - **State indicators** on every row: `✦` fresh, `•` updated since you last looked, `·` seen,
   plus `★` bookmarked and `✓` reviewed — with a legend under the tabs.
 - **Author and reviewers on every row**: a second line under each PR shows who wrote it and
@@ -159,6 +161,14 @@ Each reviewer shows their latest approve, request-changes or dismissed verdict; 
 does not replace it. Requested teams appear by name. Reviewers that do not fit the pane wrap onto more
 lines, so a PR can take three or more rows. The cursor still moves one PR at a time.
 
+### Sorting
+
+The list starts with the most recently updated PR first. `S` steps through the sort fields
+(updated date, created date, PR number) and `O` flips the direction. The footer shows the
+current order, for example `sort:created↓`. PRs stay grouped by repository: the order applies
+inside each group, and the group holding the first PR comes first. The cursor stays on the PR
+it was on.
+
 ### Keys
 
 | Key | Action |
@@ -181,6 +191,8 @@ lines, so a PR can take three or more rows. The cursor still moves one PR at a t
 | `r` | Refresh the current tab |
 | `w` | Toggle Watch mode (auto-refresh + desktop notifications) |
 | `/` | Filter the list |
+| `S` | Sort by the next field: updated date, created date, PR number |
+| `O` | Flip the sort direction |
 | `J` / `K` | Page the comments pane |
 | `]` / `[` | Page the detail pane |
 | `esc` | Clear the filter, or dismiss the result view |
