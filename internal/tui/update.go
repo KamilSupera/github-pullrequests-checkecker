@@ -402,6 +402,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// through to the list, so a result never has to be dismissed just
 	// to get past it.
 	if m.inResultView() {
+		// Scroll for the rows the pane is rendered with: the footer
+		// grows with status, usage and queue lines, and View gives
+		// the pane what is left.
+		if m.termH > 0 {
+			_, _, _, m.resultH = m.chrome()
+		}
 		switch key {
 		case "esc":
 			if pr, ok := m.currentPR(); ok {
