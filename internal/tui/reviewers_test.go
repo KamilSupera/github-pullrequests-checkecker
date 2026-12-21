@@ -99,17 +99,23 @@ func TestList_TallBlockKeepsFirstLine(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		many = append(many, github.PRReviewer{Login: "reviewer-" + string(rune('a'+i)), Waiting: true})
 	}
-	m := populatedModel(44, 12)
+	m := populatedModel(60, 18)
 	m.prsByTab = map[Tab][]github.PR{TabMine: {
 		{Number: 1, Title: "One", URL: "u1", Repo: "org/repo", Author: "jdoe", Reviewers: many},
 		{Number: 2, Title: "Two", URL: "u2", Repo: "org/repo", Author: "jdoe", Reviewers: many},
 		{Number: 3, Title: "Three", URL: "u3", Repo: "org/repo", Author: "jdoe", Reviewers: many},
 	}}
-	next, _ := m.Update(tea.WindowSizeMsg{Width: 44, Height: 12})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 18})
 	m = next.(Model)
+	if lines, start, end := m.listLines(); end-start+1 <= m.listH {
+		t.Fatalf("setup: the PR block (%d of %d lines) must be taller than the pane (%d rows)", end-start+1, len(lines), m.listH)
+	}
 	for i, title := range []string{"Two", "Three"} {
 		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 		m = next.(Model)
+		if h := lipgloss.Height(m.View()); h > 18 {
+			t.Fatalf("after %d x j: view is %d rows tall, terminal has 18", i+1, h)
+		}
 		found := false
 		for _, l := range strings.Split(m.View(), "\n") {
 			if strings.Contains(l, "❯") && strings.Contains(l, title) {
