@@ -107,6 +107,10 @@ func (m Model) borderFor(area focusArea) lipgloss.Color {
 	return borderColor
 }
 
+// minBodyRows is the fewest rows the panes can be drawn in: the right
+// column stacks two bordered boxes of at least 4 and 1 content rows.
+const minBodyRows = 9
+
 // chrome renders the header and footer and returns the pane size that
 // fits between them. The footer grows with a status message, the usage
 // line or the filter line, so the pane height is not a function of the
@@ -119,7 +123,7 @@ func (m Model) chrome() (header, footer string, paneW, paneH int) {
 	// is actually left. The footer grows when a transient status message
 	// or active filter line is shown; without this the total would exceed
 	// termH and alt-screen would clip the body's bottom border.
-	header = m.renderTabs() + "\n" + m.renderLegend()
+	header = m.renderTabs()
 	footer = m.renderFooter()
 	if u := claude.SessionUsage(); u.Calls > 0 {
 		footer = renderUsageLine(u) + "\n" + footer
@@ -134,6 +138,21 @@ func (m Model) chrome() (header, footer string, paneW, paneH int) {
 	// so it lines up with the left pane's content, which starts one cell
 	// past the box border — matching the PR-list column.
 	footer = lipgloss.NewStyle().MarginLeft(1).Render(footer)
+	// The legend is help text: on a short terminal it gives up its rows
+	// (review line first) before the panes lose theirs.
+	legend := strings.Split(m.renderLegend(), "\n")
+	if m.termH > 0 {
+		room := m.termH - lipgloss.Height(header) - lipgloss.Height(footer) - minBodyRows
+		if room < 0 {
+			room = 0
+		}
+		if room < len(legend) {
+			legend = legend[:room]
+		}
+	}
+	if len(legend) > 0 {
+		header += "\n" + strings.Join(legend, "\n")
+	}
 	if avail := m.termH - lipgloss.Height(header) - lipgloss.Height(footer); avail > 0 && paneH+2 > avail {
 		paneH = avail - 2
 		if paneH < 5 {

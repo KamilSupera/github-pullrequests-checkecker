@@ -232,3 +232,29 @@ func TestReviewerLines_Dismissed(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// The legend is help text. On a short terminal it gives up its rows
+// before the panes lose theirs: the review line first, then the gutter
+// line.
+func TestView_LegendYieldsOnShortTerminal(t *testing.T) {
+	cases := []struct {
+		termH               int
+		wantGutter, wantRev bool
+	}{
+		{15, true, true},
+		{14, true, false},
+		{13, false, false},
+	}
+	for _, c := range cases {
+		view := populatedModel(80, c.termH).View()
+		if h := lipgloss.Height(view); h > c.termH {
+			t.Errorf("80x%d: view is %d rows tall", c.termH, h)
+		}
+		if got := strings.Contains(view, "✦ new"); got != c.wantGutter {
+			t.Errorf("80x%d: gutter legend shown = %v, want %v", c.termH, got, c.wantGutter)
+		}
+		if got := strings.Contains(view, "reviews:"); got != c.wantRev {
+			t.Errorf("80x%d: review legend shown = %v, want %v", c.termH, got, c.wantRev)
+		}
+	}
+}
