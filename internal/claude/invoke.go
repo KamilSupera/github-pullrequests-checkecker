@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 func Invoke(ctx context.Context, prompt string) (*Review, error) {
@@ -30,6 +31,11 @@ type cliEnvelope struct {
 	} `json:"usage"`
 }
 
+// cancelWaitDelay is how long a cancelled run waits for the agent's
+// output to close before giving up on it. It covers a process that
+// escaped the kill and still holds stdout or stderr open.
+const cancelWaitDelay = 2 * time.Second
+
 // runAgent runs the selected agent CLI and returns its result text. It
 // requests JSON output so token usage can be recorded into the session
 // total. When stdout is a real result envelope its usage is folded in;
@@ -41,6 +47,8 @@ func runAgent(ctx context.Context, prompt string) (string, error) {
 	cmd := agentCommand(ctx, prompt)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	isolate(cmd)
+	cmd.WaitDelay = cancelWaitDelay
 	if err := cmd.Run(); err != nil {
 		detail := stderr.String()
 		var env cliEnvelope
