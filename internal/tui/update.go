@@ -835,6 +835,15 @@ func (m Model) clampCommentsOffset() Model {
 // listH normally, or listH-1 when content overflows (the last row hosts
 // the scroll indicator and must stay reserved).
 func (m Model) scrollListIntoView() Model {
+	if m.termH > 0 {
+		_, _, _, m.listH = m.chrome()
+	}
+	return m.clampListOffset()
+}
+
+// clampListOffset does the scrolling for the list height already in
+// m.listH.
+func (m Model) clampListOffset() Model {
 	if m.listH <= 0 {
 		return m
 	}

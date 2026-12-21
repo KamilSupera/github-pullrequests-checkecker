@@ -110,8 +110,13 @@ func TestList_TallBlockKeepsFirstLine(t *testing.T) {
 	for i, title := range []string{"Two", "Three"} {
 		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 		m = next.(Model)
-		view := m.View()
-		if !strings.Contains(view, "❯") || !strings.Contains(view, title) {
+		found := false
+		for _, l := range strings.Split(m.View(), "\n") {
+			if strings.Contains(l, "❯") && strings.Contains(l, title) {
+				found = true
+			}
+		}
+		if !found {
 			t.Fatalf("after %d x j: cursor row for %q is not rendered", i+1, title)
 		}
 	}
@@ -145,5 +150,40 @@ func TestLegend_ClippedToTerminalWidth(t *testing.T) {
 		if w := lipgloss.Width(l); w > 40 {
 			t.Errorf("legend line %d is %d cells wide, terminal is 40", i, w)
 		}
+	}
+}
+
+// Update and View must agree on the list height. If they do not, the
+// window jumps when the cursor turns around at the bottom of the list.
+func TestList_WindowHoldsWhenCursorTurnsAround(t *testing.T) {
+	m := populatedModel(120, 20)
+	var prs []github.PR
+	for i := 1; i <= 30; i++ {
+		prs = append(prs, github.PR{Number: i, Title: "PR", URL: "u" + string(rune('A'+i)), Repo: "org/repo", Author: "jdoe"})
+	}
+	m.prsByTab = map[Tab][]github.PR{TabMine: prs}
+	press := func(key rune) {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+		m = next.(Model)
+	}
+	firstListRow := func() string {
+		for _, l := range strings.Split(m.View(), "\n") {
+			if strings.HasPrefix(l, "│") {
+				// Left pane only; the detail pane follows the cursor.
+				return strings.SplitN(l, "││", 2)[0]
+			}
+		}
+		t.Fatal("no list row in the view")
+		return ""
+	}
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
+	m = next.(Model)
+	for i := 0; i < 29; i++ {
+		press('j')
+	}
+	before := firstListRow()
+	press('k')
+	if after := firstListRow(); after != before {
+		t.Errorf("window moved on the first k:\nbefore %q\nafter  %q", before, after)
 	}
 }

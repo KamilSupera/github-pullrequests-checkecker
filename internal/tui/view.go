@@ -107,15 +107,20 @@ func (m Model) borderFor(area focusArea) lipgloss.Color {
 	return borderColor
 }
 
-func (m Model) View() string {
-	paneW, paneH := paneInnerSize(m.termW, m.termH)
+// chrome renders the header and footer and returns the pane size that
+// fits between them. The footer grows with a status message, the usage
+// line or the filter line, so the pane height is not a function of the
+// terminal size alone. View lays the screen out with this and
+// scrollListIntoView sizes the list window with it, so both agree.
+func (m Model) chrome() (header, footer string, paneW, paneH int) {
+	paneW, paneH = paneInnerSize(m.termW, m.termH)
 
 	// Assemble the chrome first so the body can be sized to whatever room
 	// is actually left. The footer grows when a transient status message
 	// or active filter line is shown; without this the total would exceed
 	// termH and alt-screen would clip the body's bottom border.
-	header := m.renderTabs() + "\n" + m.renderLegend()
-	footer := m.renderFooter()
+	header = m.renderTabs() + "\n" + m.renderLegend()
+	footer = m.renderFooter()
 	if u := claude.SessionUsage(); u.Calls > 0 {
 		footer = renderUsageLine(u) + "\n" + footer
 	}
@@ -135,13 +140,19 @@ func (m Model) View() string {
 			paneH = 5
 		}
 	}
+	return header, footer, paneW, paneH
+}
+
+func (m Model) View() string {
+	header, footer, paneW, paneH := m.chrome()
+
 	// Propagate the (possibly shrunk) height to every body renderer. These
 	// are local mutations on the value receiver, and no-ops when nothing
 	// shrank.
 	m.listH = paneH
-	// Update scrolled the list against the unshrunk height; redo it for
-	// the rows actually rendered so the cursor row stays on screen.
-	m = m.scrollListIntoView()
+	// The footer can change without a key press (a status message
+	// arriving), so clamp once more for the rows actually rendered.
+	m = m.clampListOffset()
 	m.resultH = paneH
 	m.diffVP.Height = paneH
 	m.checksVP.Height = paneH
