@@ -69,10 +69,10 @@
 
 **Interfaces:**
 - Produces:
-  - `type Reviewer struct { Login string; State string; Waiting bool }` with JSON tags `login`, `state,omitempty`, `waiting,omitempty`.
+  - `type PRReviewer struct { Login string; State string; Waiting bool }` with JSON tags `login`, `state,omitempty`, `waiting,omitempty`.
   - `const ReviewApproved = "APPROVED"`, `ReviewChangesRequested = "CHANGES_REQUESTED"`, `ReviewCommented = "COMMENTED"`.
-  - `PR.Reviewers []Reviewer` (`json:"reviewers,omitempty"`).
-  - `type reviewEvent struct { Login, State string }` and `func buildReviewers(author string, reviews []reviewEvent, requested []string) []Reviewer`.
+  - `PR.Reviewers []PRReviewer` (`json:"reviewers,omitempty"`).
+  - `type reviewEvent struct { Login, State string }` and `func buildReviewers(author string, reviews []reviewEvent, requested []string) []PRReviewer`.
   - `PR.Author` is `"ghost"` when GraphQL returns `author: null`.
 
 - [ ] **Step 1: Write failing tests** in `reviewers_test.go`, table-driven `TestBuildReviewers` (author `kamil`):
@@ -114,9 +114,9 @@
 - Test: `internal/tui/reviewers_test.go` (new)
 
 **Interfaces:**
-- Consumes: `github.Reviewer`, `PR.Reviewers`, `listLines` range from Task 4.
+- Consumes: `github.PRReviewer`, `PR.Reviewers`, `listLines` range from Task 4.
 - Produces: `func reviewerLines(pr github.PR, width int, textStyle lipgloss.Style) []string`: at least one line; every line at most `width` cells wide (measured with `lipgloss.Width`).
-- Produces: `func reviewerGlyph(r github.Reviewer) string`: the styled glyph, with the `↻` suffix when `r.Waiting && r.State != ""`.
+- Produces: `func reviewerGlyph(r github.PRReviewer) string`: the styled glyph, with the `↻` suffix when `r.Waiting && r.State != ""`.
 
 - [ ] **Step 1: Write failing tests** (lipgloss renders without colour under `go test`, so compare plain text):
   - `TestReviewerLines_OneLine`: author `jdoe`, reviewers `anna APPROVED`, `msmith CHANGES_REQUESTED waiting`, `piotr COMMENTED`, `kamil "" waiting`, width 80 → exactly `"       @jdoe → ✓ anna  ✗↻ msmith  ✎ piotr  ○ kamil"`.

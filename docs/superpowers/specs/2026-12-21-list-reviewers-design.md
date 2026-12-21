@@ -54,13 +54,13 @@ Search strings: `is:pr is:open author:@me`, `is:pr is:open review-requested:@me`
 New fields on `PR`:
 
 ```go
-type Reviewer struct {
+type PRReviewer struct {
 	Login   string `json:"login"`
 	State   string `json:"state,omitempty"`   // APPROVED, CHANGES_REQUESTED, COMMENTED, or ""
 	Waiting bool   `json:"waiting,omitempty"` // a review is currently requested from them
 }
 
-Reviewers []Reviewer `json:"reviewers,omitempty"`
+Reviewers []PRReviewer `json:"reviewers,omitempty"`
 ```
 
 Rules for building `Reviewers` from `reviews(last: 100)` and
