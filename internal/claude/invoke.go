@@ -41,7 +41,14 @@ func runAgent(ctx context.Context, prompt string) (string, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%s exec: %w (stderr: %s)", AgentBinary(), err, tail(stderr.String(), 500))
+		detail := stderr.String()
+		var env cliEnvelope
+		if json.Unmarshal(stdout.Bytes(), &env) == nil && env.Result != "" {
+			detail = env.Result
+		} else if detail == "" {
+			detail = stdout.String()
+		}
+		return "", fmt.Errorf("%s exec: %w (output: %s)", AgentBinary(), err, tail(detail, 500))
 	}
 
 	// Both claude and cursor envelopes set "type"; bare stub/legacy JSON

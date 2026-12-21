@@ -3,6 +3,7 @@ package claude
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -138,5 +139,20 @@ func TestInvoke_CursorAgent(t *testing.T) {
 	}
 	if AgentRecordsUsage() {
 		t.Error("AgentRecordsUsage() should be false for cursor")
+	}
+}
+
+func TestRunAgentFailureSurfacesResult(t *testing.T) {
+	SelectAgent("claude")
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho '{\"type\":\"result\",\"is_error\":true,\"result\":\"model not found\"}'\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	_, err := runAgent(t.Context(), "p")
+	if err == nil || !strings.Contains(err.Error(), "model not found") {
+		t.Fatalf("want error with CLI result, got %v", err)
 	}
 }
