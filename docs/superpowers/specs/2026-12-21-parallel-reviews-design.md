@@ -43,7 +43,9 @@ the one picked for it, or progress from one PR shown under another.
 `claude.PinSelection(ctx) context.Context` stores the agent and model selected
 at that moment in the context. `agentCommand` and the names in exec errors read
 the pinned values when present and the globals otherwise. The usage line in the
-footer still follows the globally selected agent.
+footer shows whatever was metered in the session, whichever agent is selected.
+On cancel the agent's whole process group is killed, since an agent CLI can be a
+wrapper script around the real process.
 A queued review therefore runs with what was selected when it was queued.
 
 ### Run state per PR (`internal/tui`)

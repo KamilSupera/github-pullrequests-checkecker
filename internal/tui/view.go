@@ -405,11 +405,14 @@ func renderUsageLine(u claude.Usage) string {
 	}
 	label := lipgloss.NewStyle().Foreground(colMauve).Render("⛁")
 	sub := lipgloss.NewStyle().Foreground(colSubtext)
-	if !claude.AgentRecordsUsage() {
+	cached := u.CacheReadTokens + u.CacheCreationTokens
+	metered := u.InputTokens+u.OutputTokens+cached > 0 || u.CostUSD > 0
+	if !metered && !claude.AgentRecordsUsage() {
 		// Cursor (and any backend without usage data) — report calls only.
+		// Once something was metered the totals stay, whichever agent is
+		// selected now: reviews started earlier may still be spending.
 		return label + sub.Render(fmt.Sprintf(" %d %s · tokens n/a (%s)", u.Calls, callWord, claude.AgentName()))
 	}
-	cached := u.CacheReadTokens + u.CacheCreationTokens
 	return label + sub.Render(fmt.Sprintf(
 		" %s in · %s out · %s cached · $%.4f · %d %s",
 		fmtTokens(u.InputTokens), fmtTokens(u.OutputTokens), fmtTokens(cached),
