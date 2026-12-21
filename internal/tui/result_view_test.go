@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -74,5 +75,35 @@ func TestResultView_DoesNotSwallowListKeys(t *testing.T) {
 	}
 	if got := update(m, tea.KeyMsg{Type: tea.KeyTab}); got.tab == m.tab {
 		t.Error("Tab must switch tabs while a result is shown")
+	}
+}
+
+// The scroll limit has to be worked out for the rows the pane really
+// gets. Status, usage and queue lines in the footer take rows away.
+func TestResultView_LastLineIsReachable(t *testing.T) {
+	for _, withFooterLines := range []bool{false, true} {
+		m := runsModel(t, 3)
+		m.results = map[string]*reviewDoneMsg{"u1": longResult("u1")}
+		if withFooterLines {
+			m = enqueueAll(m, "u2")
+			m.statusMsg = "review finished: u3"
+		}
+		m = update(m, key("G"))
+		if v := m.View(); !strings.Contains(v, "re-review") {
+			t.Errorf("footer lines=%v: G must bring the last row of the result (the key hints) into view", withFooterLines)
+		}
+	}
+}
+
+func TestResultView_PagingDoesNotSkipLines(t *testing.T) {
+	m := runsModel(t, 3)
+	m.results = map[string]*reviewDoneMsg{"u1": longResult("u1")}
+	m = enqueueAll(m, "u2")
+	m.statusMsg = "review finished: u3"
+
+	_, _, _, paneH := m.chrome()
+	m = update(m, key("J"))
+	if visible := paneH - 1; m.resultOffset > visible {
+		t.Errorf("one page moved %d lines, but only %d are visible", m.resultOffset, visible)
 	}
 }
