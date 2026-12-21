@@ -184,7 +184,11 @@ While reviews are in flight the second column shows the review state instead:
 
 A line above the key hints counts them, e.g. `review queue: 2 running · 1 queued`. The right
 pane follows the cursor: it shows the progress, the queue note or the result of the PR you
-are on, and the usual detail for any other PR.
+are on, and the usual detail for any other PR. Progress and queue notes name the agent and
+model of that review.
+
+In a result, `j`/`k` scroll it and move on to the neighbouring PR at either end, so results
+stay in place until you dismiss them with `esc`.
 
 ### Author and reviewers
 
@@ -244,6 +248,7 @@ it was on.
 | `]` / `[` | Page the detail pane |
 | `esc` | Clear the filter, or dismiss the result view |
 | `q` | On a PR under review: cancel that review or remove it from the queue. Elsewhere: quit |
+| `X` | Cancel every queued and running review |
 | `Ctrl+C` | Quit |
 
 Quitting while reviews are queued or running cancels them all, so the app asks for the key a

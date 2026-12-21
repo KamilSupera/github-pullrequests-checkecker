@@ -41,8 +41,9 @@ the one picked for it, or progress from one PR shown under another.
 ### Agent and model per run (`internal/claude`)
 
 `claude.PinSelection(ctx) context.Context` stores the agent and model selected
-at that moment in the context. `agentCommand`, the binary name in errors and
-the usage check read the pinned values when present and the globals otherwise.
+at that moment in the context. `agentCommand` and the names in exec errors read
+the pinned values when present and the globals otherwise. The usage line in the
+footer still follows the globally selected agent.
 A queued review therefore runs with what was selected when it was queued.
 
 ### Run state per PR (`internal/tui`)
@@ -80,7 +81,11 @@ maxParallel int                       // 1..3
   error is not stored as a result.
 - `q` on a PR without a run, while other reviews run, asks for a second `q`
   before quitting, because quitting cancels them all.
-- `Esc` in the result view dismisses that PR's result, as before.
+- `X` cancels every queued and running review. It is the way to stop a batch as
+  a whole, or a review whose PR is no longer in the visible list.
+- `Esc` in the result view dismisses that PR's result, as before. `j`/`k` scroll
+  the result and move to the neighbouring PR at either end, so walking past a
+  result does not require dismissing it.
 
 ### What the user sees
 
