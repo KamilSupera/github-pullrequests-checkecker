@@ -1,11 +1,12 @@
 package github
 
 // Review states a PRReviewer can carry. The empty state means a review
-// is requested and nothing has been submitted (or it was dismissed).
+// is requested and nothing has been submitted.
 const (
 	ReviewApproved         = "APPROVED"
 	ReviewChangesRequested = "CHANGES_REQUESTED"
 	ReviewCommented        = "COMMENTED"
+	ReviewDismissed        = "DISMISSED" // their verdict was thrown out
 )
 
 // PRReviewer is one person or team on a PR's review, with the last
@@ -29,9 +30,9 @@ type reviewEvent struct {
 // drops anyone who has been re-requested, which would hide the verdict
 // they already gave, so the history is folded here instead.
 //
-// The state is the latest APPROVED or CHANGES_REQUESTED review; a later
-// comment does not replace it, a dismissal clears it. The PR author's
-// thread replies arrive as COMMENTED reviews and are skipped.
+// The state is the latest APPROVED, CHANGES_REQUESTED or DISMISSED
+// review; a comment never replaces one of those. The PR author's thread
+// replies arrive as COMMENTED reviews and are skipped.
 func buildReviewers(author string, reviews []reviewEvent, requested []string) []PRReviewer {
 	var order []string
 	seen := map[string]bool{}
@@ -50,10 +51,8 @@ func buildReviewers(author string, reviews []reviewEvent, requested []string) []
 		}
 		add(r.Login)
 		switch r.State {
-		case ReviewApproved, ReviewChangesRequested:
+		case ReviewApproved, ReviewChangesRequested, ReviewDismissed:
 			verdict[r.Login] = r.State
-		case "DISMISSED":
-			verdict[r.Login] = ""
 		case ReviewCommented:
 			commented[r.Login] = true
 		}
