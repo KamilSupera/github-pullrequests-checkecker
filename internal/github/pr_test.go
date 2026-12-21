@@ -127,3 +127,31 @@ func TestSearchPRs_PartialErrorKeepsReadablePRs(t *testing.T) {
 		t.Fatalf("got %+v, want only PR 7", prs)
 	}
 }
+
+// The fake gh answers anything, so pin the call itself: one GraphQL
+// request carrying the query and the tab's search string.
+func TestSearchPRs_CallsGraphQLSearch(t *testing.T) {
+	writeFakeGH(t)
+	abs, _ := filepath.Abs("../../testdata/gh/search-mine.json")
+	t.Setenv("FAKE_GH_OUT", abs)
+	argsFile := filepath.Join(t.TempDir(), "args")
+	t.Setenv("FAKE_GH_ARGS", argsFile)
+
+	if _, err := SearchPRs(t.Context(), QueryReviewRequested); err != nil {
+		t.Fatalf("SearchPRs err: %v", err)
+	}
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	want := []string{"api", "graphql", "-f", "query=" + searchQuery, "-f", "q=is:pr is:open review-requested:@me"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("gh args = %q, want %q", got, want)
+	}
+	for _, field := range []string{"reviewRequests(first: 20)", "reviews(last: 100)", "first: 50"} {
+		if !strings.Contains(searchQuery, field) {
+			t.Errorf("search query lost %q", field)
+		}
+	}
+}
