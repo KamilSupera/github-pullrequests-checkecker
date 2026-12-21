@@ -125,3 +125,25 @@ func TestReviewerLines_LongAuthor(t *testing.T) {
 		}
 	}
 }
+
+func TestLegend_ReviewGlyphs(t *testing.T) {
+	lines := strings.Split(Model{}.renderLegend(), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("legend has %d lines, want 2", len(lines))
+	}
+	for _, want := range []string{"reviews:", "✓ approved", "✗ changes", "✎ comment", "○ waiting", "↻ re-requested"} {
+		if !strings.Contains(lines[1], want) {
+			t.Errorf("legend line 2 = %q, missing %q", lines[1], want)
+		}
+	}
+}
+
+// The legend is wider than a narrow terminal; it must be clipped, or
+// the terminal wraps it and pushes the layout down a row.
+func TestLegend_ClippedToTerminalWidth(t *testing.T) {
+	for i, l := range strings.Split(Model{termW: 40}.renderLegend(), "\n") {
+		if w := lipgloss.Width(l); w > 40 {
+			t.Errorf("legend line %d is %d cells wide, terminal is 40", i, w)
+		}
+	}
+}

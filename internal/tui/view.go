@@ -411,18 +411,32 @@ func (m Model) renderTabs() string {
 	return strings.Join(parts, dim.Render(" │ "))
 }
 
-// renderLegend is the one-line key for the list gutter glyphs.
+// renderLegend is the two-line key for the list glyphs: the state
+// gutter of a PR row, then the reviewer marks on the lines under it.
 func (m Model) renderLegend() string {
 	c := func(col lipgloss.Color, s string) string {
 		return lipgloss.NewStyle().Foreground(col).Render(s)
 	}
-	return "  " + strings.Join([]string{
+	gutter := "  " + strings.Join([]string{
 		c(colBlue, "✦") + hint.Render(" new"),
 		c(colPeach, "•") + hint.Render(" upd"),
 		dim.Render("·") + hint.Render(" seen"),
 		c(colGreen, "✓") + hint.Render(" reviewed"),
 		c(colYellow, "★") + hint.Render(" saved"),
 	}, "  ")
+	g := func(state string) string { return reviewerGlyph(github.PRReviewer{State: state}) }
+	reviews := "  " + hint.Render("reviews: ") + strings.Join([]string{
+		g(github.ReviewApproved) + hint.Render(" approved"),
+		g(github.ReviewChangesRequested) + hint.Render(" changes"),
+		g(github.ReviewCommented) + hint.Render(" comment"),
+		g("") + hint.Render(" waiting"),
+		c(colYellow, "↻") + hint.Render(" re-requested"),
+	}, "  ")
+	if m.termW > 0 {
+		// A wrapped legend line would push the panes off the screen.
+		gutter, reviews = clipToWidth(gutter, m.termW), clipToWidth(reviews, m.termW)
+	}
+	return gutter + "\n" + reviews
 }
 
 func (m Model) renderList() string {
