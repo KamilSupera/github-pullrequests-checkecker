@@ -11,8 +11,14 @@ import (
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/github"
 )
 
+// snapshotVersion changes whenever the cached PR gains data an older
+// snapshot cannot have. Version 2 added reviewers; a snapshot without
+// them would render every PR as having none.
+const snapshotVersion = 2
+
 // Snapshot is one tab's cached state.
 type Snapshot struct {
+	Version   int         `json:"version"`
 	FetchedAt time.Time   `json:"fetched_at"`
 	PRs       []github.PR `json:"prs"`
 }
@@ -44,7 +50,8 @@ func cacheDir() (string, error) {
 	return dir, nil
 }
 
-// Load returns the cached snapshot for the given tab, or nil if none.
+// Load returns the cached snapshot for the given tab, or nil if there
+// is none or it was written in an older format.
 func Load(tabKey string) *Snapshot {
 	p, err := path(tabKey)
 	if err != nil {
@@ -58,6 +65,9 @@ func Load(tabKey string) *Snapshot {
 	if err := json.Unmarshal(b, &s); err != nil {
 		return nil
 	}
+	if s.Version != snapshotVersion {
+		return nil
+	}
 	return &s
 }
 
@@ -67,7 +77,7 @@ func Save(tabKey string, prs []github.PR) {
 	if err != nil {
 		return
 	}
-	data, err := json.MarshalIndent(Snapshot{FetchedAt: time.Now(), PRs: prs}, "", "  ")
+	data, err := json.MarshalIndent(Snapshot{Version: snapshotVersion, FetchedAt: time.Now(), PRs: prs}, "", "  ")
 	if err != nil {
 		return
 	}

@@ -1,6 +1,9 @@
 package cache
 
 import (
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -170,5 +173,31 @@ func TestSeenOpened(t *testing.T) {
 	s.Mark("x")
 	if !s.Opened("x") {
 		t.Error("marked url should report opened")
+	}
+}
+
+// A snapshot written before reviewers were stored has none for any PR.
+// Showing it would claim "no reviewers" until the refresh lands, so it
+// is treated as missing.
+func TestLoadIgnoresSnapshotWithoutReviewerData(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PRCHECK_CACHE_DIR", dir)
+	old := `{"fetched_at":"2026-12-01T10:00:00Z","prs":[{"number":1,"title":"first","url":"https://github.com/o/r/pull/1"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "mine.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := Load("mine"); got != nil {
+		t.Fatalf("Load of a pre-reviewers snapshot = %+v, want nil", got)
+	}
+}
+
+func TestSnapshotKeepsReviewers(t *testing.T) {
+	t.Setenv("PRCHECK_CACHE_DIR", t.TempDir())
+	want := []github.PRReviewer{{Login: "anna", State: github.ReviewChangesRequested, Waiting: true}}
+	Save("mine", []github.PR{{Number: 1, URL: "u", Reviewers: want}})
+
+	got := Load("mine")
+	if got == nil || len(got.PRs) != 1 || !reflect.DeepEqual(got.PRs[0].Reviewers, want) {
+		t.Fatalf("reviewers did not survive the cache: %+v", got)
 	}
 }
