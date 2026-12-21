@@ -1397,13 +1397,19 @@ func severityBadge(sev string) string {
 	return dim.Render(sev)
 }
 
+// truncate shortens s to at most n terminal cells, ending it with an
+// ellipsis when something was cut. Cells, not runes: a CJK character
+// takes two.
 func truncate(s string, n int) string {
 	if n < 1 {
 		n = 1
 	}
-	r := []rune(s)
-	if len(r) <= n {
+	if lipgloss.Width(s) <= n {
 		return s
 	}
-	return string(r[:n-1]) + "…"
+	r := []rune(s)
+	for len(r) > 0 && lipgloss.Width(string(r))+1 > n {
+		r = r[:len(r)-1]
+	}
+	return string(r) + "…"
 }

@@ -195,3 +195,24 @@ func TestReviewerLines_NoReviewersFitsNarrowPane(t *testing.T) {
 		}
 	}
 }
+
+// Wide characters take two terminal cells; truncate must budget cells,
+// not runes, or the row overflows the pane.
+func TestTruncate_CountsCells(t *testing.T) {
+	if got := truncate("日本語日本語", 5); got != "日本…" {
+		t.Errorf("truncate = %q (%d cells), want %q", got, lipgloss.Width(got), "日本…")
+	}
+	if got := truncate("日本", 4); got != "日本" {
+		t.Errorf("a string that fits must come back unchanged, got %q", got)
+	}
+}
+
+func TestReviewerLines_WideTeamName(t *testing.T) {
+	team := strings.Repeat("開発", 20) // 40 runes, 80 cells
+	pr := github.PR{Author: "jdoe", Reviewers: []github.PRReviewer{{Login: team, Waiting: true}}}
+	for i, l := range reviewerLines(pr, 30, lipgloss.NewStyle()) {
+		if w := lipgloss.Width(l); w > 30 {
+			t.Errorf("line %d is %d cells wide, limit 30: %q", i, w, l)
+		}
+	}
+}
