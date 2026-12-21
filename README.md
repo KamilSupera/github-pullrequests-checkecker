@@ -187,6 +187,11 @@ pane follows the cursor: it shows the progress, the queue note or the result of 
 are on, and the usual detail for any other PR. Progress and queue notes name the agent and
 model of that review.
 
+A review can finish after its PR was merged or closed and dropped out of every tab. Its
+outcome then appears in the status line, and the pending review is on GitHub as usual.
+
+Cancelling a review stops the agent process and everything it started.
+
 In a result, `j`/`k` scroll it and move on to the neighbouring PR at either end, so results
 stay in place until you dismiss them with `esc`.
 
