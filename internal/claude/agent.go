@@ -58,14 +58,7 @@ func SelectModel(name string) {
 	agentMu.Unlock()
 }
 
-func currentModel() string {
-	agentMu.RLock()
-	defer agentMu.RUnlock()
-	if selectedModel == "" && selected == agentClaude {
-		return "opus"
-	}
-	return selectedModel
-}
+func currentModel() string { return currentSelection().model }
 
 // ModelName returns a short human label for the selected model.
 func ModelName() string {
@@ -146,11 +139,60 @@ func BinaryForAgent(name string) string {
 	}
 }
 
-// agentCommand builds the exec command for the selected agent, requesting
+// selection is one agent+model choice.
+type selection struct {
+	agent agentKind
+	model string
+}
+
+func (k agentKind) binary() string {
+	if k == agentCursor {
+		return "cursor-agent"
+	}
+	return "claude"
+}
+
+func (k agentKind) name() string {
+	if k == agentCursor {
+		return "cursor"
+	}
+	return "claude"
+}
+
+type selectionKey struct{}
+
+// PinSelection returns a context that carries the agent and model
+// selected right now. A run started with it keeps that choice even if
+// the user selects something else before or while it runs, which is
+// what lets several reviews with different models share the process.
+func PinSelection(ctx context.Context) context.Context {
+	return context.WithValue(ctx, selectionKey{}, currentSelection())
+}
+
+func currentSelection() selection {
+	agentMu.RLock()
+	defer agentMu.RUnlock()
+	model := selectedModel
+	if model == "" && selected == agentClaude {
+		model = "opus"
+	}
+	return selection{agent: selected, model: model}
+}
+
+// selectionFor returns the choice pinned to ctx, or the current one.
+func selectionFor(ctx context.Context) selection {
+	if s, ok := ctx.Value(selectionKey{}).(selection); ok {
+		return s
+	}
+	return currentSelection()
+}
+
+// agentCommand builds the exec command for the run's agent, requesting
 // JSON output so the result (and, for claude, usage) can be parsed.
 func agentCommand(ctx context.Context, prompt string) *exec.Cmd {
-	model := currentModel()
-	if currentAgent() == agentCursor {
+	sel := selectionFor(ctx)
+	model := sel.model
+	if sel.agent == agentCursor {
 		// cursor-agent: -p/--print is boolean, prompt is positional,
 		// -f forces headless execution (no tool-approval prompts).
 		args := []string{"-p", "--output-format", "json", "-f"}

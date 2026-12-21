@@ -37,6 +37,7 @@ type cliEnvelope struct {
 // stdout is returned unchanged and no usage is recorded.
 func runAgent(ctx context.Context, prompt string) (string, error) {
 	var stdout, stderr bytes.Buffer
+	sel := selectionFor(ctx)
 	cmd := agentCommand(ctx, prompt)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -48,7 +49,7 @@ func runAgent(ctx context.Context, prompt string) (string, error) {
 		} else if detail == "" {
 			detail = stdout.String()
 		}
-		return "", fmt.Errorf("%s exec: %w (output: %s)", AgentBinary(), err, tail(detail, 500))
+		return "", fmt.Errorf("%s exec: %w (output: %s)", sel.agent.binary(), err, tail(detail, 500))
 	}
 
 	// Both claude and cursor envelopes set "type"; bare stub/legacy JSON
@@ -63,7 +64,7 @@ func runAgent(ctx context.Context, prompt string) (string, error) {
 			CostUSD:             env.TotalCost,
 		})
 		if env.IsError {
-			return "", fmt.Errorf("%s reported error: %s", AgentName(), tail(env.Result, 500))
+			return "", fmt.Errorf("%s reported error: %s", sel.agent.name(), tail(env.Result, 500))
 		}
 		return env.Result, nil
 	}

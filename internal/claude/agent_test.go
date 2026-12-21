@@ -133,3 +133,30 @@ func TestRunAgentFailureSurfacesResult(t *testing.T) {
 		t.Fatalf("want error with CLI result, got %v", err)
 	}
 }
+
+// A queued review must run with the agent and model that were selected
+// when it was queued, whatever the user picks for the next one.
+func TestPinSelection_SurvivesLaterChanges(t *testing.T) {
+	t.Cleanup(func() { _ = SelectAgent("claude"); SelectModel("") })
+	_ = SelectAgent("claude")
+	SelectModel("haiku")
+	pinned := PinSelection(t.Context())
+
+	SelectModel("sonnet")
+	args := agentCommand(pinned, "p").Args
+	if args[len(args)-2] != "--model" || args[len(args)-1] != "haiku" {
+		t.Errorf("pinned run must keep --model haiku: %v", args)
+	}
+	args = agentCommand(t.Context(), "p").Args
+	if args[len(args)-1] != "sonnet" {
+		t.Errorf("an unpinned run follows the current model: %v", args)
+	}
+
+	_ = SelectAgent("cursor")
+	if got := agentCommand(pinned, "p").Args[0]; got != "claude" {
+		t.Errorf("pinned run switched binary to %q", got)
+	}
+	if got := agentCommand(t.Context(), "p").Args[0]; got != "cursor-agent" {
+		t.Errorf("an unpinned run follows the current agent, got %q", got)
+	}
+}
