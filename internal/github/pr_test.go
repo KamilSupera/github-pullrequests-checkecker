@@ -26,6 +26,22 @@ func TestSearchPRs(t *testing.T) {
 	if prs[0].Author != "kamil" {
 		t.Errorf("prs[0].Author = %q", prs[0].Author)
 	}
+	if prs[0].Repo != "org/repo" {
+		t.Errorf("prs[0].Repo = %q", prs[0].Repo)
+	}
+}
+
+func TestQuerySearchString(t *testing.T) {
+	want := map[Query]string{
+		QueryAuthored:        "is:pr is:open author:@me",
+		QueryReviewRequested: "is:pr is:open review-requested:@me",
+		QueryMentioned:       "is:pr is:open mentions:@me",
+	}
+	for q, w := range want {
+		if got := q.searchString(); got != w {
+			t.Errorf("%s: searchString() = %q, want %q", q.Label(), got, w)
+		}
+	}
 }
 
 func TestFetchPRDetail(t *testing.T) {

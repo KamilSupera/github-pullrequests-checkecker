@@ -17,19 +17,17 @@ const (
 	QueryMentioned
 )
 
-// searchFlags returns the gh-search-prs flag args for this query.
-// Positional query strings ("is:open is:pr author:@me") don't work
-// reliably across gh versions; flag form is the supported path.
-func (q Query) searchFlags() []string {
+// searchString returns the GitHub search qualifiers for this query.
+func (q Query) searchString() string {
 	switch q {
 	case QueryAuthored:
-		return []string{"--author=@me", "--state=open"}
+		return "is:pr is:open author:@me"
 	case QueryReviewRequested:
-		return []string{"--review-requested=@me", "--state=open"}
+		return "is:pr is:open review-requested:@me"
 	case QueryMentioned:
-		return []string{"--mentions=@me", "--state=open"}
+		return "is:pr is:open mentions:@me"
 	}
-	return nil
+	return ""
 }
 
 func (q Query) Label() string {
@@ -143,21 +141,43 @@ func runGH(ctx context.Context, args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
+// searchQuery lists the PRs matching a search string. `gh search prs`
+// cannot return reviewers, so the list goes through GraphQL instead.
+const searchQuery = `query($q: String!) {
+  search(query: $q, type: ISSUE, first: 50) {
+    nodes {
+      ... on PullRequest {
+        number
+        title
+        url
+        createdAt
+        updatedAt
+        author { login }
+        repository { nameWithOwner }
+      }
+    }
+  }
+}`
+
 func SearchPRs(ctx context.Context, q Query) ([]PR, error) {
-	args := []string{"search", "prs"}
-	args = append(args, q.searchFlags()...)
-	args = append(args,
-		"--json", "number,title,url,author,repository,updatedAt,createdAt",
-		"--limit", "50",
+	out, err := runGH(ctx, "api", "graphql",
+		"-f", "query="+searchQuery,
+		"-f", "q="+q.searchString(),
 	)
-	out, err := runGH(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
-	var prs []PR
-	if err := json.Unmarshal(out, &prs); err != nil {
+	var resp struct {
+		Data struct {
+			Search struct {
+				Nodes []PR `json:"nodes"`
+			} `json:"search"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
 		return nil, fmt.Errorf("parse gh search: %w", err)
 	}
+	prs := resp.Data.Search.Nodes
 	for i := range prs {
 		prs[i].Author = prs[i].AuthorRaw.Login
 		prs[i].Repo = prs[i].RepositoryRaw.NameWithOwner
