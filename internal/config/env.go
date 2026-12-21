@@ -27,6 +27,11 @@ type Config struct {
 	// Read from the config file then PRCHECK_THEME (env overrides file);
 	// unknown/empty values fall back to "auto".
 	Theme string
+
+	// Parallel is how many reviews may run at the same time, 1 to 3.
+	// Read from the config file then PRCHECK_PARALLEL (env overrides
+	// file); defaults to 3.
+	Parallel int
 }
 
 // Load reads the runtime configuration from environment variables.
@@ -67,6 +72,19 @@ func Load() (*Config, error) {
 		theme = e
 	}
 	cfg.Theme = normalizeTheme(theme)
+
+	// Parallel reviews: config file value, then PRCHECK_PARALLEL
+	// override, then clamp to what the app supports.
+	cfg.Parallel = 3
+	if fc.Parallel != nil {
+		cfg.Parallel = *fc.Parallel
+	}
+	if e := strings.TrimSpace(os.Getenv("PRCHECK_PARALLEL")); e != "" {
+		if n, err := strconv.Atoi(e); err == nil {
+			cfg.Parallel = n
+		}
+	}
+	cfg.Parallel = min(max(cfg.Parallel, 1), 3)
 
 	return cfg, nil
 }
