@@ -517,3 +517,64 @@ func TestEnqueue_DropsTheEarlierResultOfThatPR(t *testing.T) {
 		t.Error("a re-review must replace the old result, not sit under it")
 	}
 }
+
+// allTabsLoaded gives the other two tabs a loaded, empty list. A tab
+// without a list is still loading, and a PR could be in it.
+func allTabsLoaded(m Model) Model {
+	m.prsByTab[TabReview] = []github.PR{}
+	m.prsByTab[TabMentioned] = []github.PR{}
+	return m
+}
+
+const offListURL = "https://github.com/o/r/pull/99"
+
+// A result is shown on its PR's row. With the PR in no tab there is no
+// row, so the outcome goes to the status line and nothing is stored.
+func TestResult_OfAPRInNoTabGoesToTheStatusLine(t *testing.T) {
+	m := enqueueAll(allTabsLoaded(runsModel(t, 2)), offListURL)
+	m = update(m, reviewDoneMsg{url: offListURL, reviewID: 5})
+	if len(m.results) != 0 {
+		t.Errorf("a result nothing can show must not be kept: %v", m.results)
+	}
+	if !strings.Contains(m.statusMsg, "#99") || !strings.Contains(m.statusMsg, "no longer in the list") {
+		t.Errorf("status must say what happened to #99: %q", m.statusMsg)
+	}
+	if !m.reviewed[offListURL] {
+		t.Error("the review was posted, so the PR counts as reviewed")
+	}
+
+	m = enqueueAll(m, offListURL)
+	m = update(m, reviewDoneMsg{url: offListURL, err: context.DeadlineExceeded})
+	if len(m.results) != 0 || !strings.Contains(m.statusMsg, "deadline exceeded") {
+		t.Errorf("a failure must put its reason in the status line: results=%d status=%q", len(m.results), m.statusMsg)
+	}
+}
+
+func TestResults_AreDroppedWhenTheirPRLeavesEveryTab(t *testing.T) {
+	m := allTabsLoaded(runsModel(t, 3))
+	m.prsByTab[TabReview] = []github.PR{{Number: 3, URL: "u3", Repo: "org/repo"}}
+	m.results = map[string]*reviewDoneMsg{
+		"u2": {url: "u2", reviewID: 2}, // leaves the only tab it was in
+		"u3": {url: "u3", reviewID: 3}, // leaves Mine, stays in Review
+	}
+	m = update(m, prsLoadedMsg{tab: TabMine, prs: []github.PR{{Number: 1, URL: "u1", Repo: "org/repo"}}})
+	if m.results["u2"] != nil {
+		t.Error("u2 is in no tab any more, its result must go")
+	}
+	if m.results["u3"] == nil {
+		t.Error("u3 is still in the Review tab, its result must stay")
+	}
+}
+
+// While a tab reloads it has no list. Its PRs are not gone.
+func TestResults_SurviveAReloadInProgress(t *testing.T) {
+	m := enqueueAll(allTabsLoaded(runsModel(t, 2)), "u1")
+	m.results = map[string]*reviewDoneMsg{"u2": {url: "u2", reviewID: 2}}
+	m.prsByTab[TabMine] = nil // 'r' was pressed
+
+	m = update(m, reviewDoneMsg{url: "u1", reviewID: 1})
+	m = update(m, prsLoadedMsg{tab: TabReview, prs: []github.PR{}})
+	if m.results["u1"] == nil || m.results["u2"] == nil {
+		t.Errorf("results must wait for the reload to finish: %v", m.results)
+	}
+}
