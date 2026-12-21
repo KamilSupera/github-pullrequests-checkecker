@@ -533,10 +533,88 @@ func (m Model) listLines() (lines []string, cursorStart, cursorEnd int) {
 				title = dim.Render(truncate(pr.Title, titleW-2))
 			}
 			lines = append(lines, fmt.Sprintf("%s%s%s %s %s", prefix, marker, date, num, title))
+			metaStyle := dim
+			if active || isNew {
+				metaStyle = hint
+			}
+			lines = append(lines, reviewerLines(pr, paneW-1, metaStyle)...)
+			if active {
+				cursorEnd = len(lines) - 1
+			}
 			idx++
 		}
 	}
 	return
+}
+
+// Indents of the lines under a PR row: the first carries the author,
+// continuation lines sit two cells deeper.
+const (
+	reviewerIndent     = 7
+	reviewerContIndent = 9
+)
+
+// reviewerGlyph is the coloured mark for a reviewer's last verdict. A
+// verdict followed by a new review request gets the ↻ suffix.
+func reviewerGlyph(r github.PRReviewer) string {
+	var g string
+	switch r.State {
+	case github.ReviewApproved:
+		g = lipgloss.NewStyle().Foreground(colGreen).Render("✓")
+	case github.ReviewChangesRequested:
+		g = lipgloss.NewStyle().Foreground(colRed).Render("✗")
+	case github.ReviewCommented:
+		g = lipgloss.NewStyle().Foreground(colBlue).Render("✎")
+	default:
+		return dim.Render("○")
+	}
+	if r.Waiting {
+		g += lipgloss.NewStyle().Foreground(colYellow).Render("↻")
+	}
+	return g
+}
+
+// reviewerLines renders the lines under a PR row: "@author → " and one
+// glyph+login per reviewer, wrapped so no line is wider than width.
+// textStyle colours the author and logins; glyph colours are fixed.
+func reviewerLines(pr github.PR, width int, textStyle lipgloss.Style) []string {
+	// Widest token a continuation line can hold, and so the widest we
+	// ever emit: anything longer is truncated rather than left to the
+	// pane to hard-wrap.
+	maxTok := width - reviewerContIndent
+	if maxTok < 3 {
+		maxTok = 3
+	}
+	// "@" + author + " → " has to fit on the first line.
+	author := truncate(pr.Author, width-reviewerIndent-4)
+	cur := strings.Repeat(" ", reviewerIndent) + textStyle.Render("@"+author+" → ")
+
+	var tokens []string
+	for _, r := range pr.Reviewers {
+		g := reviewerGlyph(r)
+		login := truncate(r.Login, maxTok-lipgloss.Width(g)-1)
+		tokens = append(tokens, g+" "+textStyle.Render(login))
+	}
+	if len(tokens) == 0 {
+		tokens = []string{textStyle.Render("no reviewers")}
+	}
+
+	var lines []string
+	first := true // no separator before the first token of a line
+	for _, tok := range tokens {
+		sep := "  "
+		if first {
+			sep = ""
+		}
+		if lipgloss.Width(cur)+len(sep)+lipgloss.Width(tok) > width {
+			lines = append(lines, strings.TrimRight(cur, " "))
+			cur = strings.Repeat(" ", reviewerContIndent)
+			sep = ""
+		}
+		cur += sep + tok
+		first = false
+	}
+	return append(lines, cur)
 }
 
 // fmtPRDate parses an RFC3339 timestamp and returns a fixed-width
@@ -1295,6 +1373,9 @@ func severityBadge(sev string) string {
 }
 
 func truncate(s string, n int) string {
+	if n < 1 {
+		n = 1
+	}
 	r := []rune(s)
 	if len(r) <= n {
 		return s

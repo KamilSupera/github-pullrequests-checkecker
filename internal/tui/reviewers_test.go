@@ -1,0 +1,127 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/KamilSupera/github-pullrequests-checkecker/internal/github"
+)
+
+func fourReviewers() []github.PRReviewer {
+	return []github.PRReviewer{
+		{Login: "anna", State: github.ReviewApproved},
+		{Login: "msmith", State: github.ReviewChangesRequested, Waiting: true},
+		{Login: "piotr", State: github.ReviewCommented},
+		{Login: "kamil", Waiting: true},
+	}
+}
+
+func TestReviewerLines_OneLine(t *testing.T) {
+	pr := github.PR{Author: "jdoe", Reviewers: fourReviewers()}
+	got := reviewerLines(pr, 80, lipgloss.NewStyle())
+	want := []string{"       @jdoe → ✓ anna  ✗↻ msmith  ✎ piotr  ○ kamil"}
+	if len(got) != 1 || got[0] != want[0] {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestReviewerLines_NoReviewers(t *testing.T) {
+	got := reviewerLines(github.PR{Author: "jdoe"}, 80, lipgloss.NewStyle())
+	if len(got) != 1 || got[0] != "       @jdoe → no reviewers" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestReviewerLines_Wraps(t *testing.T) {
+	pr := github.PR{Author: "jdoe", Reviewers: fourReviewers()}
+	got := reviewerLines(pr, 30, lipgloss.NewStyle())
+	if len(got) < 2 {
+		t.Fatalf("want wrapped lines, got %q", got)
+	}
+	for i, l := range got {
+		if w := lipgloss.Width(l); w > 30 {
+			t.Errorf("line %d is %d cells wide, limit 30: %q", i, w, l)
+		}
+		if i > 0 && (!strings.HasPrefix(l, strings.Repeat(" ", 9)) || strings.HasPrefix(l, strings.Repeat(" ", 10))) {
+			t.Errorf("continuation line %d must be indented by 9 spaces: %q", i, l)
+		}
+	}
+	all := strings.Join(got, "\n")
+	for _, login := range []string{"anna", "msmith", "piotr", "kamil"} {
+		if !strings.Contains(all, login) {
+			t.Errorf("%s missing from %q", login, got)
+		}
+	}
+}
+
+func TestReviewerLines_LongLogin(t *testing.T) {
+	long := strings.Repeat("x", 60)
+	pr := github.PR{Author: "jdoe", Reviewers: []github.PRReviewer{{Login: long, State: github.ReviewApproved}}}
+	got := reviewerLines(pr, 30, lipgloss.NewStyle())
+	for i, l := range got {
+		if w := lipgloss.Width(l); w > 30 {
+			t.Errorf("line %d is %d cells wide, limit 30: %q", i, w, l)
+		}
+	}
+	if all := strings.Join(got, "\n"); !strings.Contains(all, "xxx…") || strings.Contains(all, long) {
+		t.Errorf("long login must be truncated with an ellipsis: %q", got)
+	}
+}
+
+func TestListLines_CursorBlock(t *testing.T) {
+	m := Model{termW: 60, termH: 30}
+	m.prsByTab = map[Tab][]github.PR{TabMine: {
+		{Number: 1, Title: "Caching", URL: "u1", Repo: "org/repo", Author: "jdoe", Reviewers: fourReviewers()},
+		{Number: 2, Title: "Other", URL: "u2", Repo: "org/repo", Author: "jdoe"},
+	}}
+	lines, start, end := m.listLines()
+	if end <= start {
+		t.Fatalf("cursor block = %d..%d, want more than one line", start, end)
+	}
+	if !strings.Contains(lines[start], "Caching") {
+		t.Errorf("first cursor line = %q, want the title row", lines[start])
+	}
+	if !strings.Contains(lines[end], "kamil") {
+		t.Errorf("last cursor line = %q, want the last reviewer", lines[end])
+	}
+	if !strings.Contains(lines[end+1], "Other") {
+		t.Errorf("line after the block = %q, want the next PR", lines[end+1])
+	}
+}
+
+// A PR whose reviewer lines do not fit the pane must still show its
+// first line, and moving through such PRs must not panic.
+func TestList_TallBlockKeepsFirstLine(t *testing.T) {
+	var many []github.PRReviewer
+	for i := 0; i < 12; i++ {
+		many = append(many, github.PRReviewer{Login: "reviewer-" + string(rune('a'+i)), Waiting: true})
+	}
+	m := populatedModel(44, 12)
+	m.prsByTab = map[Tab][]github.PR{TabMine: {
+		{Number: 1, Title: "One", URL: "u1", Repo: "org/repo", Author: "jdoe", Reviewers: many},
+		{Number: 2, Title: "Two", URL: "u2", Repo: "org/repo", Author: "jdoe", Reviewers: many},
+		{Number: 3, Title: "Three", URL: "u3", Repo: "org/repo", Author: "jdoe", Reviewers: many},
+	}}
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 44, Height: 12})
+	m = next.(Model)
+	for i, title := range []string{"Two", "Three"} {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+		m = next.(Model)
+		view := m.View()
+		if !strings.Contains(view, "❯") || !strings.Contains(view, title) {
+			t.Fatalf("after %d x j: cursor row for %q is not rendered", i+1, title)
+		}
+	}
+}
+
+func TestReviewerLines_LongAuthor(t *testing.T) {
+	pr := github.PR{Author: strings.Repeat("a", 60), Reviewers: fourReviewers()}
+	for i, l := range reviewerLines(pr, 30, lipgloss.NewStyle()) {
+		if w := lipgloss.Width(l); w > 30 {
+			t.Errorf("line %d is %d cells wide, limit 30: %q", i, w, l)
+		}
+	}
+}
