@@ -14,7 +14,7 @@
           "reviews": {
             "nodes": [
               {"author": {"login": "anna"}, "state": "APPROVED"},
-              {"author": {"login": "jdoe"}, "state": "APPROVED"}
+              {"author": {"login": "jdoe"}, "state": "DISMISSED"}
             ]
           }
         }
