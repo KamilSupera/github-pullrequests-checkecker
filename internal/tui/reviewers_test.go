@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -261,6 +262,58 @@ func TestView_LegendYieldsOnShortTerminal(t *testing.T) {
 		}
 		if got := strings.Contains(view, "reviews:"); got != c.wantRev {
 			t.Errorf("80x%d: review legend shown = %v, want %v", c.termH, got, c.wantRev)
+		}
+	}
+}
+
+// Below about 60 columns the title used to get a fixed 8 cells no
+// matter how little room the row had left, so the row overflowed the
+// pane, the pane wrapped it, and the cursor could scroll out of view.
+func TestListLines_RowsFitNarrowPane(t *testing.T) {
+	for _, termW := range []int{44, 48, 52, 58} {
+		m := Model{termW: termW, termH: 30}
+		paneW, _ := paneInnerSize(termW, 30)
+		m.prsByTab = map[Tab][]github.PR{TabMine: {
+			{Number: 7, Title: "A fairly long pull request title", URL: "u1", Repo: "org/repo", Author: "jdoe", CreatedAt: "2026-05-28T10:11:00Z"},
+			{Number: 12345, Title: "A fairly long pull request title", URL: "u2", Repo: "org/repo", Author: "jdoe", CreatedAt: "2026-05-28T10:11:00Z", Reviewers: fourReviewers()},
+		}}
+		lines, _, _ := m.listLines()
+		for i, l := range lines {
+			if w := lipgloss.Width(l); w > paneW {
+				t.Errorf("termW=%d: line %d is %d cells wide, pane is %d: %q", termW, i, w, paneW, l)
+			}
+		}
+	}
+}
+
+// The fix must not change rows that already fit: a wide pane keeps the
+// title budget it always had (pane width minus 20).
+func TestListLines_WideTitleBudgetUnchanged(t *testing.T) {
+	m := Model{termW: 120, termH: 30} // pane is 58 cells
+	m.prsByTab = map[Tab][]github.PR{TabMine: {
+		{Number: 42, Title: strings.Repeat("t", 80), URL: "u1", Repo: "org/repo", Author: "jdoe", CreatedAt: "2026-05-28T10:11:00Z"},
+	}}
+	lines, start, _ := m.listLines()
+	// cursor 2 + gutter 2 + date 6 + space + "#42" + space + 38-cell title
+	if w := lipgloss.Width(lines[start]); w != 53 {
+		t.Errorf("title row is %d cells wide, want 53: %q", w, lines[start])
+	}
+}
+
+func TestList_CursorRowRenderedOnNarrowTerminal(t *testing.T) {
+	m := populatedModel(44, 30)
+	var prs []github.PR
+	for i := 1; i <= 30; i++ {
+		prs = append(prs, github.PR{Number: 100 + i, Title: "A fairly long pull request title", URL: fmt.Sprintf("u%d", i), Repo: "org/repo", Author: "jdoe"})
+	}
+	m.prsByTab = map[Tab][]github.PR{TabMine: prs}
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 44, Height: 30})
+	m = next.(Model)
+	for i := 0; i < 29; i++ {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+		m = next.(Model)
+		if !strings.Contains(m.View(), "❯") {
+			t.Fatalf("after %d x j: cursor row is not rendered", i+1)
 		}
 	}
 }
