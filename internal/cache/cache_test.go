@@ -201,3 +201,16 @@ func TestSnapshotKeepsReviewers(t *testing.T) {
 		t.Fatalf("reviewers did not survive the cache: %+v", got)
 	}
 }
+
+func TestPrefsRoundTrip(t *testing.T) {
+	t.Setenv("PRCHECK_CACHE_DIR", t.TempDir())
+
+	if got := LoadPrefs(); got != (Prefs{}) {
+		t.Fatalf("LoadPrefs on an empty cache = %+v, want the zero value", got)
+	}
+	want := Prefs{SortField: "created", SortAsc: true}
+	want.Save()
+	if got := LoadPrefs(); got != want {
+		t.Errorf("LoadPrefs after Save = %+v, want %+v", got, want)
+	}
+}
