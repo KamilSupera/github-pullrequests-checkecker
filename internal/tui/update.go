@@ -830,15 +830,15 @@ func (m Model) clampCommentsOffset() Model {
 	return m
 }
 
-// scrollListIntoView adjusts m.listOffset so the cursor's display line
-// is within the visible window. Visible window is listH normally, or
-// listH-1 when content overflows (the last row hosts the scroll
-// indicator and must stay reserved).
+// scrollListIntoView adjusts m.listOffset so the cursor's PR (every
+// display line of it) is within the visible window. Visible window is
+// listH normally, or listH-1 when content overflows (the last row hosts
+// the scroll indicator and must stay reserved).
 func (m Model) scrollListIntoView() Model {
 	if m.listH <= 0 {
 		return m
 	}
-	lines, cursorLine := m.listLines()
+	lines, cursorStart, cursorEnd := m.listLines()
 	if len(lines) == 0 {
 		m.listOffset = 0
 		return m
@@ -850,16 +850,24 @@ func (m Model) scrollListIntoView() Model {
 			visible = 1
 		}
 	}
-	if cursorLine < m.listOffset {
-		m.listOffset = cursorLine
-	}
-	if cursorLine >= m.listOffset+visible {
-		m.listOffset = cursorLine - visible + 1
-	}
-	if m.listOffset < 0 {
-		m.listOffset = 0
-	}
+	m.listOffset = scrollOffset(m.listOffset, cursorStart, cursorEnd, visible)
 	return m
+}
+
+// scrollOffset moves offset as little as possible so that lines
+// start..end fit in a window of visible lines. A block taller than the
+// window keeps its first line in view.
+func scrollOffset(offset, start, end, visible int) int {
+	if end >= offset+visible {
+		offset = end - visible + 1
+	}
+	if start < offset {
+		offset = start
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return offset
 }
 
 func (m Model) loadDetail(url string) tea.Cmd {

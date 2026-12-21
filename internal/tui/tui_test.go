@@ -187,3 +187,18 @@ func TestList_CursorRowAlwaysRendered(t *testing.T) {
 		}
 	}
 }
+
+func TestScrollOffset(t *testing.T) {
+	cases := []struct{ offset, start, end, visible, want int }{
+		{0, 3, 4, 10, 0},  // already in view
+		{0, 9, 10, 10, 1}, // last line just below the window
+		{5, 2, 3, 10, 2},  // block above the window
+		{0, 4, 20, 10, 4}, // block taller than the window: first line wins
+		{3, 0, 0, 10, 0},  // back to the top
+	}
+	for _, c := range cases {
+		if got := scrollOffset(c.offset, c.start, c.end, c.visible); got != c.want {
+			t.Errorf("scrollOffset(%d, %d, %d, %d) = %d, want %d", c.offset, c.start, c.end, c.visible, got, c.want)
+		}
+	}
+}

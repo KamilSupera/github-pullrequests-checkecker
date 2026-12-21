@@ -437,7 +437,7 @@ func (m Model) renderList() string {
 		return dim.Render("(no PRs)")
 	}
 
-	lines, _ := m.listLines()
+	lines, _, _ := m.listLines()
 	overflow := len(lines) > m.listH
 	maxRows := m.listH
 	if overflow {
@@ -477,8 +477,8 @@ func (m Model) renderList() string {
 }
 
 // listLines builds the full rendered PR list (including repo headers)
-// and returns the display-line index of the cursor.
-func (m Model) listLines() (lines []string, cursorLine int) {
+// and returns the first and last display line of the cursor's PR.
+func (m Model) listLines() (lines []string, cursorStart, cursorEnd int) {
 	paneW, _ := paneInnerSize(m.termW, m.termH)
 	titleW := paneW - 18 // extra column for the 2-char state gutter
 	if titleW < 10 {
@@ -520,7 +520,7 @@ func (m Model) listLines() (lines []string, cursorLine int) {
 				date = lipgloss.NewStyle().Foreground(colSubtext).Render(dateStr)
 				num = prNumStyle.Render(fmt.Sprintf("#%d", pr.Number))
 				title = prTitle.Bold(true).Render(truncate(pr.Title, titleW-2))
-				cursorLine = len(lines)
+				cursorStart, cursorEnd = len(lines), len(lines)
 			} else if isNew {
 				prefix = "  "
 				date = lipgloss.NewStyle().Foreground(colSubtext).Render(dateStr)
