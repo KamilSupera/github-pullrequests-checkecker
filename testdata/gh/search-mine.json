@@ -9,16 +9,31 @@
           "author": {"login": "kamil"},
           "repository": {"nameWithOwner": "org/repo"},
           "createdAt": "2026-05-20T09:00:00Z",
-          "updatedAt": "2026-05-22T10:00:00Z"
+          "updatedAt": "2026-05-22T10:00:00Z",
+          "reviewRequests": {
+            "nodes": [
+              {"requestedReviewer": {"__typename": "User", "login": "anna"}},
+              {"requestedReviewer": {"__typename": "Team", "name": "Backend"}},
+              {"requestedReviewer": null}
+            ]
+          },
+          "reviews": {
+            "nodes": [
+              {"author": {"login": "anna"}, "state": "CHANGES_REQUESTED"},
+              {"author": {"login": "kamil"}, "state": "COMMENTED"}
+            ]
+          }
         },
         {
           "number": 1235,
           "title": "Fix auth race",
           "url": "https://github.com/org/repo/pull/1235",
-          "author": {"login": "kamil"},
+          "author": null,
           "repository": {"nameWithOwner": "org/repo"},
           "createdAt": "2026-05-19T09:00:00Z",
-          "updatedAt": "2026-05-21T12:00:00Z"
+          "updatedAt": "2026-05-21T12:00:00Z",
+          "reviewRequests": {"nodes": []},
+          "reviews": {"nodes": []}
         }
       ]
     }

@@ -2,6 +2,7 @@ package github
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -28,6 +29,20 @@ func TestSearchPRs(t *testing.T) {
 	}
 	if prs[0].Repo != "org/repo" {
 		t.Errorf("prs[0].Repo = %q", prs[0].Repo)
+	}
+	wantReviewers := []PRReviewer{
+		{Login: "anna", State: ReviewChangesRequested, Waiting: true},
+		{Login: "Backend", Waiting: true},
+	}
+	if !reflect.DeepEqual(prs[0].Reviewers, wantReviewers) {
+		t.Errorf("prs[0].Reviewers = %+v, want %+v", prs[0].Reviewers, wantReviewers)
+	}
+	// A deleted account comes back as a null author.
+	if prs[1].Author != "ghost" {
+		t.Errorf("prs[1].Author = %q, want ghost", prs[1].Author)
+	}
+	if prs[1].Reviewers != nil {
+		t.Errorf("prs[1].Reviewers = %+v, want none", prs[1].Reviewers)
 	}
 }
 

@@ -52,6 +52,9 @@ type PR struct {
 	UpdatedAt   string `json:"updatedAt"`
 	CreatedAt   string `json:"createdAt"`
 	Repo        string // populated from RepositoryRaw.NameWithOwner
+	// Reviewers is filled by SearchPRs only; PRDetail carries the raw
+	// reviews and review requests instead.
+	Reviewers []PRReviewer `json:"reviewers,omitempty"`
 
 	AuthorRaw struct {
 		Login string `json:"login"`
@@ -154,6 +157,23 @@ const searchQuery = `query($q: String!) {
         updatedAt
         author { login }
         repository { nameWithOwner }
+        reviewRequests(first: 20) {
+          nodes {
+            requestedReviewer {
+              __typename
+              ... on User { login }
+              ... on Bot { login }
+              ... on Mannequin { login }
+              ... on Team { name }
+            }
+          }
+        }
+        reviews(last: 100) {
+          nodes {
+            author { login }
+            state
+          }
+        }
       }
     }
   }
@@ -170,17 +190,16 @@ func SearchPRs(ctx context.Context, q Query) ([]PR, error) {
 	var resp struct {
 		Data struct {
 			Search struct {
-				Nodes []PR `json:"nodes"`
+				Nodes []searchNode `json:"nodes"`
 			} `json:"search"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return nil, fmt.Errorf("parse gh search: %w", err)
 	}
-	prs := resp.Data.Search.Nodes
-	for i := range prs {
-		prs[i].Author = prs[i].AuthorRaw.Login
-		prs[i].Repo = prs[i].RepositoryRaw.NameWithOwner
+	prs := make([]PR, len(resp.Data.Search.Nodes))
+	for i, n := range resp.Data.Search.Nodes {
+		prs[i] = n.toPR()
 	}
 	return prs, nil
 }
