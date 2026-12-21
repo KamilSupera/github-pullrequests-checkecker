@@ -147,3 +147,21 @@ func TestPRStateOf(t *testing.T) {
 		t.Errorf("both: got %+v, want reviewed+bookmarked", s)
 	}
 }
+
+func TestPolishCharsInFilterAndTruncate(t *testing.T) {
+	m := Model{filtering: true}
+	for _, r := range "żółć a" {
+		typ := tea.KeyRunes
+		if r == ' ' {
+			typ = tea.KeySpace
+		}
+		next, _ := m.handleKey(tea.KeyMsg{Type: typ, Runes: []rune{r}})
+		m = next.(Model)
+	}
+	if m.filter != "żółć a" {
+		t.Errorf("filter = %q", m.filter)
+	}
+	if got := truncate("zażółć gęślą jaźń", 7); got != "zażółć…" {
+		t.Errorf("truncate = %q", got)
+	}
+}

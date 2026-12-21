@@ -237,8 +237,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.cursor = 0
 			return m, nil
 		default:
-			if len(key) == 1 {
-				m.filter += key
+			if (msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace) && !msg.Alt {
+				m.filter += string(msg.Runes)
 				m.cursor = 0
 			}
 			return m, nil
