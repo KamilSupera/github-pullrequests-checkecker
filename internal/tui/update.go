@@ -604,6 +604,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.sortBy.asc = !m.sortBy.asc
 		}
 		m = m.applySort()
+		m.sortBy.remember()
 		m.statusMsg = m.sortBy.describe()
 		return m, nil
 

@@ -6,6 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/KamilSupera/github-pullrequests-checkecker/internal/cache"
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/github"
 )
 
@@ -191,5 +192,42 @@ func TestLoadedPRsFollowSortMode(t *testing.T) {
 	next, _ := m.Update(prsLoadedMsg{tab: TabMine, prs: sortFixture()})
 	if got, want := numbers(next.(Model).prsByTab[TabMine]), []int{10, 20, 30}; !sameInts(got, want) {
 		t.Errorf("order after load = %v, want %v", got, want)
+	}
+}
+
+func newTestModel() Model {
+	return NewModel(nil, nil, nil, nil, nil, nil, nil, 5)
+}
+
+func TestSortChoiceIsRemembered(t *testing.T) {
+	t.Setenv("PRCHECK_CACHE_DIR", t.TempDir())
+	if got := newTestModel().sortBy; got != (sortMode{}) {
+		t.Fatalf("first launch sort = %+v, want the default", got)
+	}
+	m := populatedModel(120, 30)
+	m = pressKey(pressKey(m, 'S'), 'O') // created, oldest first
+
+	if got, want := newTestModel().sortBy, (sortMode{field: sortCreated, asc: true}); got != want {
+		t.Errorf("sort after restart = %+v, want %+v", got, want)
+	}
+}
+
+// The cached list is shown before the first refresh; it must already be
+// in the remembered order.
+func TestCachedListUsesRememberedSort(t *testing.T) {
+	t.Setenv("PRCHECK_CACHE_DIR", t.TempDir())
+	cache.Save(tabCacheKey(TabMine), sortFixture())
+	cache.Prefs{SortField: "number", SortAsc: true}.Save()
+
+	if got, want := numbers(newTestModel().prsByTab[TabMine]), []int{10, 20, 30}; !sameInts(got, want) {
+		t.Errorf("cached list order = %v, want %v", got, want)
+	}
+}
+
+func TestUnknownSavedSortFallsBackToDefault(t *testing.T) {
+	t.Setenv("PRCHECK_CACHE_DIR", t.TempDir())
+	cache.Prefs{SortField: "stars"}.Save()
+	if got := newTestModel().sortBy; got != (sortMode{}) {
+		t.Errorf("sort = %+v, want the default", got)
 	}
 }

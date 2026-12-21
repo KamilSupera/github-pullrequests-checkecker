@@ -140,12 +140,13 @@ func NewModel(loader loaderFn, df detailFn, dfn diffFn, cf checksFn, qr quickRev
 	sp.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("#ffb000"))
 
 	ctx, cancel := context.WithCancel(context.Background())
+	sortBy := sortModeFromPrefs(cache.LoadPrefs())
 	prsByTab := map[Tab][]github.PR{}
 	// Preload from disk cache so the first frame shows immediately
 	// while the background fetches run.
 	for _, t := range []Tab{TabMine, TabReview, TabMentioned} {
 		if s := cache.Load(tabCacheKey(t)); s != nil {
-			sortPRs(s.PRs, sortMode{})
+			sortPRs(s.PRs, sortBy)
 			prsByTab[t] = s.PRs
 		}
 	}
@@ -160,6 +161,7 @@ func NewModel(loader loaderFn, df detailFn, dfn diffFn, cf checksFn, qr quickRev
 		runPipe:       rp,
 		openURL:       open,
 		prsByTab:      prsByTab,
+		sortBy:        sortBy,
 		loadErr:       map[Tab]error{},
 		seen:          cache.LoadSeen(),
 		bookmarks:     cache.LoadBookmarks(),

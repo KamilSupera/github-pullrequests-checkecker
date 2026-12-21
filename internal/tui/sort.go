@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/KamilSupera/github-pullrequests-checkecker/internal/cache"
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/github"
 )
 
@@ -57,6 +58,24 @@ func (s sortMode) describe() string {
 		}
 	}
 	return "sorted by " + what + ", " + first
+}
+
+// sortModeFromPrefs restores the saved order; an unknown field name
+// falls back to the default.
+func sortModeFromPrefs(p cache.Prefs) sortMode {
+	for f := sortUpdated; f < sortFieldCount; f++ {
+		if f.name() == p.SortField {
+			return sortMode{field: f, asc: p.SortAsc}
+		}
+	}
+	return sortMode{}
+}
+
+// remember saves the order so the next launch starts with it.
+func (s sortMode) remember() {
+	p := cache.LoadPrefs()
+	p.SortField, p.SortAsc = s.field.name(), s.asc
+	p.Save()
 }
 
 // sortPRs orders prs in place. The list is grouped by repo afterwards
