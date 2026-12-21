@@ -478,6 +478,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m.tryQuit(key)
 
+	case "X":
+		return m.cancelAll(), nil
+
 	case "l", "right":
 		m.focus = (m.focus + 1) % 3
 		return m, nil

@@ -427,3 +427,61 @@ func TestFooter_SaysWhatQDoes(t *testing.T) {
 		t.Errorf("on another PR q quits:\n%s", f)
 	}
 }
+
+// X is the way to stop reviews the cursor cannot reach: a batch as a
+// whole, or a PR that left the list after its review started.
+func TestCancelAll_StopsEveryReviewIncludingOnesOffTheList(t *testing.T) {
+	m := enqueueAll(runsModel(t, 3).WithMaxParallel(2), "u1", "u2", "u3", "https://github.com/o/r/pull/99")
+	running := []context.Context{m.runs["u1"].ctx, m.runs["u2"].ctx}
+
+	next, cmd := m.Update(key("X"))
+	m = next.(Model)
+	if isQuit(cmd) {
+		t.Fatal("X must not quit")
+	}
+	for _, ctx := range running {
+		if ctx.Err() == nil {
+			t.Error("X must cancel the running reviews")
+		}
+	}
+	if len(m.queue) != 0 || len(m.runs) != 2 {
+		t.Errorf("queued reviews must go at once: queue=%v runs=%d", m.queue, len(m.runs))
+	}
+	if !strings.Contains(m.statusMsg, "4") {
+		t.Errorf("status must say how many were cancelled: %q", m.statusMsg)
+	}
+
+	// The two that were running end with their cancel error.
+	m = update(m, reviewDoneMsg{url: "u1", err: context.Canceled})
+	next, cmd = m.Update(reviewDoneMsg{url: "u2", err: context.Canceled})
+	m = next.(Model)
+	if len(m.runs) != 0 || len(m.results) != 0 || cmd != nil {
+		t.Errorf("nothing may be left or started: runs=%d results=%d cmd=%v", len(m.runs), len(m.results), cmd != nil)
+	}
+}
+
+func TestCancelAll_WorksFromAResultView(t *testing.T) {
+	m := enqueueAll(runsModel(t, 2), "u2")
+	m.results = map[string]*reviewDoneMsg{"u1": {url: "u1", reviewID: 3}}
+	m = update(m, key("X")) // cursor is on u1, whose result is shown
+	if !m.runs["u2"].canceled {
+		t.Error("X must cancel reviews while a result is on screen")
+	}
+	if m.results["u1"] == nil {
+		t.Error("X must leave finished results alone")
+	}
+}
+
+func TestCancelAll_WithNothingRunning(t *testing.T) {
+	m := update(runsModel(t, 1), key("X"))
+	if !strings.Contains(m.statusMsg, "no reviews") {
+		t.Errorf("status = %q", m.statusMsg)
+	}
+}
+
+func TestFooter_QueueLineNamesTheCancelKey(t *testing.T) {
+	m := enqueueAll(runsModel(t, 2), "u1")
+	if v := m.View(); !strings.Contains(v, "X cancel all") {
+		t.Error("the queue line must say how to cancel everything")
+	}
+}

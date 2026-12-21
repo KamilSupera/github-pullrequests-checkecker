@@ -168,6 +168,25 @@ func (m Model) cancelRun(url string) Model {
 	return m
 }
 
+// cancelAll cancels every review that is queued or running. It is the
+// only way to reach a review whose PR is not in the visible list.
+func (m Model) cancelAll() Model {
+	n := 0
+	for url, run := range m.runs {
+		if run.canceled {
+			continue // already on its way out
+		}
+		m = m.cancelRun(url)
+		n++
+	}
+	if n == 0 {
+		m.statusMsg = "no reviews to cancel"
+		return m
+	}
+	m.statusMsg = fmt.Sprintf("cancelled %d review(s)", n)
+	return m
+}
+
 // qCancelsReview reports whether q would cancel the review under the
 // cursor instead of quitting. Once a quit is pending, q confirms it.
 func (m Model) qCancelsReview() bool {

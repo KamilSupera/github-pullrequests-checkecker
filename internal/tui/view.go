@@ -145,7 +145,7 @@ func (m Model) chrome() (header, footer string, paneW, paneH int) {
 	}
 	if len(m.runs) > 0 {
 		running, queued := m.runCounts()
-		queue := fmt.Sprintf("review queue: %d running · %d queued", running, queued)
+		queue := fmt.Sprintf("review queue: %d running · %d queued · X cancel all", running, queued)
 		footer = hint.Render(truncate(queue, lineW)) + "\n" + footer
 	}
 	if m.statusMsg != "" {
