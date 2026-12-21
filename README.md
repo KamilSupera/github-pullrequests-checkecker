@@ -31,7 +31,8 @@ https://github.com/user-attachments/assets/3203ce5e-6b75-4a7f-956f-cc453ca0255e
 - **State indicators** on every row: `✦` fresh, `•` updated since you last looked, `·` seen,
   plus `★` bookmarked and `✓` reviewed — with a legend under the tabs.
 - **Author and reviewers on every row**: a second line under each PR shows who wrote it and
-  each reviewer's last verdict (`✓` approved, `✗` changes requested, `✎` commented, `○` waiting).
+  each reviewer's last verdict (`✓` approved, `✗` changes requested, `✎` commented, `⊘` dismissed,
+  `○` waiting).
 - **Watch mode** (`w`): auto-refresh all queues every few minutes and, opt-in, get a desktop
   notification when a review is requested, a new PR shows up, or a tracked PR changes.
 - **Stats dashboard**: counts per tab, per repo, and stale-PR age.
@@ -150,11 +151,12 @@ Under each PR row the list shows the author and every reviewer:
 | `✓` | approved |
 | `✗` | requested changes |
 | `✎` | left comments only |
-| `○` | review requested, nothing submitted yet |
+| `⊘` | their review was dismissed and nobody asked them again |
+| `○` | review requested, nothing submitted yet (or dismissed and asked again) |
 | `↻` | after `✓`/`✗`/`✎`: a new review was requested from them since |
 
-Each reviewer shows their latest approve or request-changes verdict; a later comment does not
-replace it. Requested teams appear by name. Reviewers that do not fit the pane wrap onto more
+Each reviewer shows their latest approve, request-changes or dismissed verdict; a later comment
+does not replace it. Requested teams appear by name. Reviewers that do not fit the pane wrap onto more
 lines, so a PR can take three or more rows. The cursor still moves one PR at a time.
 
 ### Keys

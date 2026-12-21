@@ -136,10 +136,13 @@ func TestLegend_ReviewGlyphs(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("legend has %d lines, want 2", len(lines))
 	}
-	for _, want := range []string{"reviews:", "✓ approved", "✗ changes", "✎ comment", "○ waiting", "↻ re-requested"} {
+	for _, want := range []string{"reviews:", "✓ approved", "✗ changes", "✎ comment", "⊘ dismissed", "○ waiting", "↻ re-asked"} {
 		if !strings.Contains(lines[1], want) {
 			t.Errorf("legend line 2 = %q, missing %q", lines[1], want)
 		}
+	}
+	if w := lipgloss.Width(lines[1]); w > 80 {
+		t.Errorf("legend line 2 is %d cells wide, must fit an 80-column terminal", w)
 	}
 }
 
@@ -214,5 +217,18 @@ func TestReviewerLines_WideTeamName(t *testing.T) {
 		if w := lipgloss.Width(l); w > 30 {
 			t.Errorf("line %d is %d cells wide, limit 30: %q", i, w, l)
 		}
+	}
+}
+
+// A dismissed verdict is not "waiting": nobody asked them again. Once
+// they are re-requested the row is a plain open request.
+func TestReviewerLines_Dismissed(t *testing.T) {
+	pr := github.PR{Author: "jdoe", Reviewers: []github.PRReviewer{
+		{Login: "anna", State: github.ReviewDismissed},
+		{Login: "piotr", State: github.ReviewDismissed, Waiting: true},
+	}}
+	got := reviewerLines(pr, 80, lipgloss.NewStyle())
+	if len(got) != 1 || got[0] != "       @jdoe → ⊘ anna  ○ piotr" {
+		t.Errorf("got %q", got)
 	}
 }

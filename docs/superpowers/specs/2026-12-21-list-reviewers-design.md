@@ -56,7 +56,7 @@ New fields on `PR`:
 ```go
 type PRReviewer struct {
 	Login   string `json:"login"`
-	State   string `json:"state,omitempty"`   // APPROVED, CHANGES_REQUESTED, COMMENTED, or ""
+	State   string `json:"state,omitempty"`   // APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, or ""
 	Waiting bool   `json:"waiting,omitempty"` // a review is currently requested from them
 }
 
@@ -68,9 +68,8 @@ Rules for building `Reviewers` from `reviews(last: 100)` and
 
 - Skip reviews by the PR author (thread replies count as `COMMENTED` reviews)
   and reviews in state `PENDING`.
-- Per login, the state is the latest `APPROVED` or `CHANGES_REQUESTED` review.
-  A later `COMMENTED` review does not replace it. A latest verdict that is
-  `DISMISSED` leaves the state empty.
+- Per login, the state is the latest `APPROVED`, `CHANGES_REQUESTED` or
+  `DISMISSED` review. A `COMMENTED` review never replaces one of those.
 - A login with only `COMMENTED` reviews gets `COMMENTED`.
 - Every requested reviewer has `Waiting = true`. Requested and never reviewed
   means an empty state. Teams appear by name; a requested reviewer the token
@@ -94,7 +93,8 @@ Known limit: a PR with more than 100 reviews loses the oldest ones.
 | `✓` | green | approved |
 | `✗` | red | requested changes |
 | `✎` | cyan | commented only |
-| `○` | dim | review requested, nothing submitted |
+| `⊘` | amber | review dismissed, not asked again |
+| `○` | dim | review requested, nothing submitted (or dismissed and asked again) |
 | `↻` | yellow | suffix: verdict given, review requested again |
 
 - The second line starts with a 7-space indent, then `@author → `.

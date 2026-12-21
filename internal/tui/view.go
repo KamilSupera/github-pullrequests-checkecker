@@ -440,8 +440,9 @@ func (m Model) renderLegend() string {
 		g(github.ReviewApproved) + hint.Render(" approved"),
 		g(github.ReviewChangesRequested) + hint.Render(" changes"),
 		g(github.ReviewCommented) + hint.Render(" comment"),
+		g(github.ReviewDismissed) + hint.Render(" dismissed"),
 		g("") + hint.Render(" waiting"),
-		c(colYellow, "↻") + hint.Render(" re-requested"),
+		c(colYellow, "↻") + hint.Render(" re-asked"),
 	}, "  ")
 	if m.termW > 0 {
 		// A wrapped legend line would push the panes off the screen.
@@ -580,7 +581,9 @@ const (
 )
 
 // reviewerGlyph is the coloured mark for a reviewer's last verdict. A
-// verdict followed by a new review request gets the ↻ suffix.
+// verdict followed by a new review request gets the ↻ suffix. A
+// dismissed verdict no longer counts, so once they are asked again it
+// is a plain open request.
 func reviewerGlyph(r github.PRReviewer) string {
 	var g string
 	switch r.State {
@@ -590,6 +593,11 @@ func reviewerGlyph(r github.PRReviewer) string {
 		g = lipgloss.NewStyle().Foreground(colRed).Render("✗")
 	case github.ReviewCommented:
 		g = lipgloss.NewStyle().Foreground(colBlue).Render("✎")
+	case github.ReviewDismissed:
+		if r.Waiting {
+			return dim.Render("○")
+		}
+		return hint.Render("⊘")
 	default:
 		return dim.Render("○")
 	}
