@@ -1,8 +1,10 @@
 package github
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -76,5 +78,52 @@ func TestFetchPRDetail(t *testing.T) {
 	}
 	if d.Checks[1].Conclusion != "FAILURE" {
 		t.Errorf("Checks[1].Conclusion = %q", d.Checks[1].Conclusion)
+	}
+}
+
+// The GraphQL query is one of gh's arguments. It must stay out of the
+// error text, or it pushes the actual reason off the screen.
+func TestSearchPRs_ErrorShowsReasonNotQuery(t *testing.T) {
+	writeFakeGH(t)
+	t.Setenv("FAKE_GH_EXIT", "1")
+	t.Setenv("FAKE_GH_STDERR", "gh: HTTP 401: Bad credentials")
+
+	_, err := SearchPRs(t.Context(), QueryReviewRequested)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "Bad credentials") {
+		t.Errorf("error lost the reason: %q", msg)
+	}
+	if strings.Contains(msg, "reviewRequests") || len(msg) > 200 {
+		t.Errorf("error carries the query (%d chars): %q", len(msg), msg)
+	}
+}
+
+// One PR the token may not read (an organisation without SAML
+// authorisation) comes back as a null node plus an error, and gh exits
+// non-zero. The readable PRs must still be listed.
+func TestSearchPRs_PartialErrorKeepsReadablePRs(t *testing.T) {
+	writeFakeGH(t)
+	body := `{"data":{"search":{"nodes":[null,
+	  {"number":7,"title":"Readable","url":"https://github.com/org/repo/pull/7",
+	   "author":{"login":"anna"},"repository":{"nameWithOwner":"org/repo"},
+	   "reviewRequests":{"nodes":[]},"reviews":{"nodes":[]}}]}},
+	  "errors":[{"type":"FORBIDDEN","path":["search","nodes",0]}]}`
+	out := filepath.Join(t.TempDir(), "partial.json")
+	if err := os.WriteFile(out, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_GH_OUT", out)
+	t.Setenv("FAKE_GH_EXIT", "1")
+	t.Setenv("FAKE_GH_STDERR", "gh: Resource protected by organization SAML enforcement")
+
+	prs, err := SearchPRs(t.Context(), QueryMentioned)
+	if err != nil {
+		t.Fatalf("partial result must not fail the list: %v", err)
+	}
+	if len(prs) != 1 || prs[0].Number != 7 {
+		t.Fatalf("got %+v, want only PR 7", prs)
 	}
 }

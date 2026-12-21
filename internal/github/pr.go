@@ -180,26 +180,48 @@ const searchQuery = `query($q: String!) {
 }`
 
 func SearchPRs(ctx context.Context, q Query) ([]PR, error) {
-	out, err := runGH(ctx, "api", "graphql",
+	// Not runGH: its error lists every argument, and the query would
+	// bury the reason. It also drops stdout, which is needed below.
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "gh", "api", "graphql",
 		"-f", "query="+searchQuery,
 		"-f", "q="+q.searchString(),
 	)
-	if err != nil {
-		return nil, err
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+	if runErr != nil {
+		runErr = fmt.Errorf("gh api graphql (search %q): %w (stderr: %s)",
+			q.searchString(), runErr, strings.TrimSpace(stderr.String()))
 	}
+
 	var resp struct {
-		Data struct {
-			Search struct {
+		Data *struct {
+			Search *struct {
 				Nodes []searchNode `json:"nodes"`
 			} `json:"search"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("parse gh search: %w", err)
+	parseErr := json.Unmarshal(stdout.Bytes(), &resp)
+	hasData := parseErr == nil && resp.Data != nil && resp.Data.Search != nil
+	// gh exits non-zero when the response carries any error, even if
+	// only one PR was unreadable (an organisation the token is not
+	// SAML-authorised for). Keep the PRs GitHub did return.
+	if runErr != nil && !hasData {
+		return nil, runErr
 	}
-	prs := make([]PR, len(resp.Data.Search.Nodes))
-	for i, n := range resp.Data.Search.Nodes {
-		prs[i] = n.toPR()
+	if parseErr != nil {
+		return nil, fmt.Errorf("parse gh search: %w", parseErr)
+	}
+	if !hasData {
+		return nil, nil
+	}
+	prs := make([]PR, 0, len(resp.Data.Search.Nodes))
+	for _, n := range resp.Data.Search.Nodes {
+		if n.URL == "" { // null node: a PR the token may not read
+			continue
+		}
+		prs = append(prs, n.toPR())
 	}
 	return prs, nil
 }
