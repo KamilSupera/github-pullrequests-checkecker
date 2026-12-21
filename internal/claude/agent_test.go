@@ -160,3 +160,18 @@ func TestPinSelection_SurvivesLaterChanges(t *testing.T) {
 		t.Errorf("an unpinned run follows the current agent, got %q", got)
 	}
 }
+
+func TestSelectionLabel(t *testing.T) {
+	t.Cleanup(func() { _ = SelectAgent("claude"); SelectModel("") })
+	_ = SelectAgent("claude")
+	SelectModel("haiku")
+	pinned := PinSelection(t.Context())
+	_ = SelectAgent("cursor")
+
+	if got := SelectionLabel(pinned); got != "claude · haiku" {
+		t.Errorf("pinned label = %q", got)
+	}
+	if got := SelectionLabel(t.Context()); got != "cursor · default" {
+		t.Errorf("unpinned label = %q", got)
+	}
+}

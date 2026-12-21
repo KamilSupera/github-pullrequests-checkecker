@@ -1326,9 +1326,10 @@ func (m Model) runGlyph() string {
 
 func (m Model) renderProgress(run *reviewRun) string {
 	head := lipgloss.NewStyle().Foreground(colMauve).Bold(true)
+	with := "with " + claude.SelectionLabel(run.ctx)
 	if !run.running {
 		running, _ := m.runCounts()
-		return head.Render("Queued for review") + "\n\n" +
+		return head.Render("Queued for review") + "\n" + hint.Render(with) + "\n\n" +
 			hint.Render(fmt.Sprintf("Waiting for a free slot: %d of %d running.", running, m.parallelLimit())) + "\n\n" +
 			keyCap.Render("q") + " " + hint.Render("remove from queue")
 	}
@@ -1337,7 +1338,7 @@ func (m Model) renderProgress(run *reviewRun) string {
 	if run.canceled {
 		title = "Cancelling review"
 	}
-	b.WriteString(head.Render(title) + " " + m.spinner.View() + "\n\n")
+	b.WriteString(head.Render(title) + " " + m.spinner.View() + "\n" + hint.Render(with) + "\n\n")
 	for _, s := range run.steps {
 		b.WriteString(renderStepRow(m.spinner.View(), s) + "\n")
 	}

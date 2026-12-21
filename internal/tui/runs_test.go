@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/cache"
+	"github.com/KamilSupera/github-pullrequests-checkecker/internal/claude"
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/github"
 	"github.com/KamilSupera/github-pullrequests-checkecker/internal/pipeline"
 )
@@ -483,5 +484,36 @@ func TestFooter_QueueLineNamesTheCancelKey(t *testing.T) {
 	m := enqueueAll(runsModel(t, 2), "u1")
 	if v := m.View(); !strings.Contains(v, "X cancel all") {
 		t.Error("the queue line must say how to cancel everything")
+	}
+}
+
+// Reviews with different models run side by side, so the pane names
+// the agent and model of the one under the cursor: the choice made
+// when it was queued, whatever is selected now.
+func TestRightPane_NamesTheModelOfEachReview(t *testing.T) {
+	t.Cleanup(func() { _ = claude.SelectAgent("claude"); claude.SelectModel("default") })
+	_ = claude.SelectAgent("claude")
+	m := runsModel(t, 2).WithMaxParallel(1)
+	claude.SelectModel("haiku")
+	m = enqueueAll(m, "u1")
+	claude.SelectModel("sonnet")
+	m = enqueueAll(m, "u2")
+	_ = claude.SelectAgent("cursor")
+
+	if v := m.View(); !strings.Contains(v, "claude · haiku") {
+		t.Error("the running review must show the agent and model it was queued with")
+	}
+	m.cursor = 1
+	if v := m.View(); !strings.Contains(v, "claude · sonnet") {
+		t.Error("the queued review must show its own agent and model")
+	}
+}
+
+func TestEnqueue_DropsTheEarlierResultOfThatPR(t *testing.T) {
+	m := runsModel(t, 1)
+	m.results = map[string]*reviewDoneMsg{"u1": {url: "u1", reviewID: 1}}
+	m = enqueueAll(m, "u1")
+	if m.results["u1"] != nil {
+		t.Error("a re-review must replace the old result, not sit under it")
 	}
 }

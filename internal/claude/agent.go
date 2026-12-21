@@ -187,6 +187,17 @@ func selectionFor(ctx context.Context) selection {
 	return currentSelection()
 }
 
+// SelectionLabel names the agent and model a run started with ctx
+// uses, e.g. "claude · opus".
+func SelectionLabel(ctx context.Context) string {
+	sel := selectionFor(ctx)
+	model := sel.model
+	if model == "" {
+		model = "default"
+	}
+	return sel.agent.name() + " · " + model
+}
+
 // agentCommand builds the exec command for the run's agent, requesting
 // JSON output so the result (and, for claude, usage) can be parsed.
 func agentCommand(ctx context.Context, prompt string) *exec.Cmd {
