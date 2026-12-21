@@ -36,8 +36,8 @@ https://github.com/user-attachments/assets/3203ce5e-6b75-4a7f-956f-cc453ca0255e
 - **Desktop notifications** when a review finishes (opt-in).
 - **Pick your agent**: Claude or Cursor, switched live from inside the app.
 - **Pick your model per review**: pressing `Enter` opens a model picker for the active
-  agent (e.g. Opus, Sonnet, Haiku for Claude) before the review starts. The `default`
-  entry shows which model the CLI would use on its own.
+  agent before the review starts. Claude entries are version-less aliases (Opus, Fable,
+  Sonnet, Haiku) so the CLI always resolves the latest release; Opus is the default.
 - **Token and cost counter** for the session (Claude reports usage; Cursor does not).
 - **Jira context**: pulls the linked issue through Claude's Atlassian MCP server, so the
   review knows what the PR was supposed to do.

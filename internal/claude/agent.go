@@ -2,11 +2,8 @@ package claude
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 )
@@ -22,7 +19,7 @@ const (
 var (
 	agentMu       sync.RWMutex
 	selected      = agentClaude
-	selectedModel string // "" = agent CLI's default model
+	selectedModel string // "" = opus for claude, cursor CLI's own default for cursor
 )
 
 // SelectAgent sets the backend CLI by name. Empty or "claude" selects the
@@ -64,6 +61,9 @@ func SelectModel(name string) {
 func currentModel() string {
 	agentMu.RLock()
 	defer agentMu.RUnlock()
+	if selectedModel == "" && selected == agentClaude {
+		return "opus"
+	}
 	return selectedModel
 }
 
@@ -76,60 +76,13 @@ func ModelName() string {
 }
 
 // Models lists the selectable model names for the current agent, in
-// display order. The first entry leaves the choice to the CLI. Claude
-// entries are full model IDs so the picker shows the exact version.
+// display order. Claude entries are version-less aliases so the CLI
+// resolves the latest model; opus is first and the default.
 func Models() []string {
 	if currentAgent() == agentCursor {
 		return []string{"default", "sonnet-4.5", "sonnet-4.5-thinking", "opus-4.1", "gpt-5"}
 	}
-	return []string{"default", "claude-opus-4-8", "claude-sonnet-5", "claude-haiku-4-5"}
-}
-
-var (
-	defaultModelOnce sync.Once
-	defaultModelVal  string
-)
-
-// DefaultModel reports which model the claude CLI uses when no --model
-// flag is passed, resolved from the same sources the CLI reads. Empty
-// when undetectable (cursor agent, or nothing configured — the CLI then
-// falls back to its account default).
-func DefaultModel() string {
-	if currentAgent() == agentCursor {
-		return ""
-	}
-	defaultModelOnce.Do(func() { defaultModelVal = resolveDefaultModel() })
-	return defaultModelVal
-}
-
-// resolveDefaultModel mirrors the claude CLI's model resolution order:
-// ANTHROPIC_MODEL env, project .claude/settings, user ~/.claude/settings.
-// ponytail: config files only; shell out to `claude config get model` if
-// this ever misses a source.
-func resolveDefaultModel() string {
-	if m := os.Getenv("ANTHROPIC_MODEL"); m != "" {
-		return m
-	}
-	paths := []string{
-		filepath.Join(".claude", "settings.local.json"),
-		filepath.Join(".claude", "settings.json"),
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		paths = append(paths, filepath.Join(home, ".claude", "settings.json"))
-	}
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var s struct {
-			Model string `json:"model"`
-		}
-		if json.Unmarshal(raw, &s) == nil && s.Model != "" {
-			return s.Model
-		}
-	}
-	return ""
+	return []string{"opus", "fable", "sonnet", "haiku"}
 }
 
 // ModelDesc returns a short human description for a model option, or ""
@@ -137,16 +90,15 @@ func resolveDefaultModel() string {
 func ModelDesc(name string) string {
 	switch name {
 	case "default":
-		if m := DefaultModel(); m != "" {
-			return "CLI default: " + m
-		}
 		return "whatever the " + AgentBinary() + " CLI is configured to use"
-	case "claude-opus-4-8":
-		return "Opus 4.8 — most capable"
-	case "claude-sonnet-5":
-		return "Sonnet 5 — balanced speed/quality"
-	case "claude-haiku-4-5":
-		return "Haiku 4.5 — fastest, cheapest"
+	case "fable":
+		return "latest Fable — most capable"
+	case "opus":
+		return "latest Opus — strong reasoning (default)"
+	case "sonnet":
+		return "latest Sonnet — balanced speed/quality"
+	case "haiku":
+		return "latest Haiku — fastest, cheapest"
 	}
 	return ""
 }

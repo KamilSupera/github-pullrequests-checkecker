@@ -54,10 +54,12 @@ func TestSelectModel(t *testing.T) {
 	}
 
 	SelectModel("default")
-	for _, a := range agentCommand(t.Context(), "p").Args {
-		if a == "--model" {
-			t.Errorf("default model must not pass --model: %v", args)
-		}
+	if ModelName() != "opus" {
+		t.Errorf("claude default ModelName() = %q, want opus", ModelName())
+	}
+	args = agentCommand(t.Context(), "p").Args
+	if args[len(args)-2] != "--model" || args[len(args)-1] != "opus" {
+		t.Errorf("claude default must pass --model opus: %v", args)
 	}
 
 	// Switching agents resets the model — the lists differ.
@@ -71,31 +73,6 @@ func TestSelectModel(t *testing.T) {
 	// cursor keeps the prompt positional and last.
 	if args[len(args)-1] != "p" || args[len(args)-3] != "--model" || args[len(args)-2] != "gpt-5" {
 		t.Errorf("cursor args wrong: %v", args)
-	}
-}
-
-func TestResolveDefaultModel(t *testing.T) {
-	t.Setenv("ANTHROPIC_MODEL", "")
-	t.Setenv("HOME", t.TempDir()) // hide the real ~/.claude/settings.json
-	t.Chdir(t.TempDir())
-
-	if got := resolveDefaultModel(); got != "" {
-		t.Errorf("no config: got %q, want empty", got)
-	}
-
-	if err := os.MkdirAll(".claude", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(".claude", "settings.json"), []byte(`{"model":"opusplan"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := resolveDefaultModel(); got != "opusplan" {
-		t.Errorf("project settings: got %q, want opusplan", got)
-	}
-
-	t.Setenv("ANTHROPIC_MODEL", "claude-opus-4-8")
-	if got := resolveDefaultModel(); got != "claude-opus-4-8" {
-		t.Errorf("env should win: got %q", got)
 	}
 }
 
