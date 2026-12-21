@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 
@@ -164,27 +165,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case progressMsg:
-		rec := stepRec{step: msg.step, status: msg.status, note: msg.note, err: msg.err}
-		// If we just got a "done|warn|skip|error" event for a step that
-		// already has a "start" record, replace that record in-place so
-		// we show one row per step.
-		replaced := false
-		for i := len(m.steps) - 1; i >= 0; i-- {
-			if m.steps[i].step == rec.step && m.steps[i].status == "start" && (rec.status == "done" || rec.status == "warn" || rec.status == "error" || rec.status == "skip") {
-				m.steps[i] = rec
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			m.steps = append(m.steps, rec)
+		if run := m.runs[msg.url]; run != nil {
+			run.addStep(stepRec{step: msg.step, status: msg.status, note: msg.note, err: msg.err})
 		}
 		return m, nil
 
 	case reviewDoneMsg:
-		m.running = false
-		m.pipeCancel = nil
-		m.lastReview = &msg
+		delete(m.runs, msg.url)
+		if m.results == nil {
+			m.results = map[string]*reviewDoneMsg{}
+		}
+		m.results[msg.url] = &msg
 		if msg.err == nil && msg.reviewID != 0 {
 			cache.AppendHistory(cache.HistoryEntry{
 				When:     time.Now(),
@@ -379,14 +370,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			url := m.pendingReview
 			m.selectingModel = false
 			m.pendingReview = ""
-			ctx, cancel := context.WithCancel(m.ctx)
-			m.pipeCancel = cancel
-			m.running = true
-			m.steps = nil
-			m.lastReview = nil
 			m.resultOffset = 0
 			m.statusMsg = "model: " + claude.ModelName()
-			return m, m.runPipeline(ctx, url)
+			return m.startRun(url)
 		}
 		return m, nil
 	}
@@ -396,8 +382,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.inResultView() {
 		switch key {
 		case "esc":
-			m.lastReview = nil
-			m.steps = nil
+			if pr, ok := m.currentPR(); ok {
+				delete(m.results, pr.URL)
+			}
 			m.resultOffset = 0
 			return m, nil
 		case "q", "ctrl+c":
@@ -451,9 +438,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key {
 
 	case "q", "ctrl+c":
-		if m.running && m.pipeCancel != nil {
-			m.pipeCancel()
-			m.running = false
+		if len(m.runs) > 0 {
+			for url, run := range m.runs {
+				run.cancel()
+				delete(m.runs, url)
+			}
 			return m, nil
 		}
 		m.cancel()
@@ -544,8 +533,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.cursor = 0
 			return m, nil
 		}
-		m.lastReview = nil
-		m.steps = nil
+		if pr, ok := m.currentPR(); ok {
+			delete(m.results, pr.URL)
+		}
 		return m, nil
 
 	case " ", "space":
@@ -650,20 +640,23 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.statusMsg = "no bookmarks to batch-review"
 			return m, nil
 		}
-		if m.running {
+		if len(m.runs) > 0 {
 			return m, nil
 		}
 		urls := make([]string, 0, len(m.bookmarks.URLs))
 		for u := range m.bookmarks.URLs {
 			urls = append(urls, u)
 		}
-		ctx, cancel := context.WithCancel(m.ctx)
-		m.pipeCancel = cancel
-		m.running = true
-		m.steps = nil
-		m.lastReview = nil
+		sort.Strings(urls)
+		// One run per bookmark, executed one after another.
+		cmds := make([]tea.Cmd, 0, len(urls))
+		for _, u := range urls {
+			var cmd tea.Cmd
+			m, cmd = m.startRun(u)
+			cmds = append(cmds, cmd)
+		}
 		m.statusMsg = fmt.Sprintf("batch-reviewing %d bookmark(s)...", len(urls))
-		return m, m.runBatch(ctx, urls)
+		return m, tea.Sequence(cmds...)
 
 	case "c":
 		pr, ok := m.currentPR()
@@ -725,7 +718,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "enter":
-		if m.running {
+		if len(m.runs) > 0 {
 			return m, nil
 		}
 		pr, ok := m.currentPR()
@@ -756,20 +749,20 @@ func (m Model) openModelPicker(url string) Model {
 // inResultView reports whether the right column is currently showing
 // the review-result panel for the highlighted PR.
 func (m Model) inResultView() bool {
-	if m.viewingDiff || m.running || m.lastReview == nil {
+	if m.viewingDiff || m.currentRun() != nil {
 		return false
 	}
-	pr, ok := m.currentPR()
-	return ok && pr.URL == m.lastReview.url
+	return m.currentResult() != nil
 }
 
 // clampResultOffset keeps m.resultOffset within [0, totalLines-visible].
 func (m Model) clampResultOffset() Model {
-	if m.lastReview == nil {
+	res := m.currentResult()
+	if res == nil {
 		m.resultOffset = 0
 		return m
 	}
-	full := m.renderReviewResult()
+	full := m.renderReviewResult(res)
 	total := strings.Count(full, "\n") + 1
 	visible := m.resultH - 1
 	if visible < 1 {
@@ -906,29 +899,6 @@ func (m Model) loadChecks(url string) tea.Cmd {
 	return func() tea.Msg {
 		c, err := m.checksFn(m.ctx, url)
 		return checksLoadedMsg{url: url, checks: c, err: err}
-	}
-}
-
-// runBatch runs the pipeline against each URL in sequence, returning
-// the final reviewDoneMsg for the LAST PR. Intermediate results are
-// dropped silently — only the final status appears in the result pane.
-func (m Model) runBatch(ctx context.Context, urls []string) tea.Cmd {
-	return func() tea.Msg {
-		var last reviewDoneMsg
-		for _, u := range urls {
-			res, err := m.runPipe(ctx, u, func(pipeline.Event) {})
-			last = reviewDoneMsg{url: u, err: err}
-			if res != nil {
-				last.reviewID = res.ID
-				last.summary = res.Summary
-				last.aspects = res.Aspects
-				last.comments = res.Comments
-			}
-			if ctx.Err() != nil {
-				break
-			}
-		}
-		return last
 	}
 }
 

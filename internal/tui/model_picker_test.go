@@ -19,7 +19,7 @@ func TestModelPicker_EnterOpensBeforeReview(t *testing.T) {
 	if !m.selectingModel {
 		t.Fatal("Enter should open the model picker, not start the review")
 	}
-	if m.running || cmd != nil {
+	if len(m.runs) > 0 || cmd != nil {
 		t.Error("review must not start before a model is picked")
 	}
 	if m.pendingReview != "u" {
@@ -35,7 +35,7 @@ func TestModelPicker_EscCancels(t *testing.T) {
 
 	nm, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = nm.(Model)
-	if m.selectingModel || m.pendingReview != "" || m.running {
+	if m.selectingModel || m.pendingReview != "" || len(m.runs) > 0 {
 		t.Error("Esc should close the picker without starting a review")
 	}
 }
@@ -59,7 +59,7 @@ func TestModelPicker_SelectStartsReview(t *testing.T) {
 	if m.selectingModel {
 		t.Error("picker should close after selecting")
 	}
-	if !m.running || cmd == nil {
+	if len(m.runs) != 1 || cmd == nil {
 		t.Error("review should start after picking a model")
 	}
 	if got := claude.ModelName(); got != claude.Models()[1] {

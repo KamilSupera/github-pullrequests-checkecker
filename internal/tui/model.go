@@ -53,9 +53,8 @@ type runPipelineFn func(ctx context.Context, prURL string, emit func(pipeline.Ev
 type openFn func(url string) error
 
 type Model struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	pipeCancel context.CancelFunc // cancel only the running pipeline
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	loader      loaderFn
 	detailFn    detailFn
@@ -81,9 +80,8 @@ type Model struct {
 	loadingDetail map[string]bool
 	loadingDiff   map[string]bool
 
-	running    bool
-	steps      []stepRec // history of progress events
-	lastReview *reviewDoneMsg
+	runs    map[string]*reviewRun     // reviews in flight, by PR URL
+	results map[string]*reviewDoneMsg // finished, not yet dismissed
 
 	viewingDiff bool
 	diffVP      viewport.Model
@@ -168,6 +166,8 @@ func NewModel(loader loaderFn, df detailFn, dfn diffFn, cf checksFn, qr quickRev
 		watchMin:      watchMin,
 		seededNotify:  map[Tab]bool{},
 		reviewed:      reviewedFromHistory(),
+		runs:          map[string]*reviewRun{},
+		results:       map[string]*reviewDoneMsg{},
 		details:       map[string]*github.PRDetail{},
 		diffs:         map[string]string{},
 		loadingDetail: map[string]bool{},

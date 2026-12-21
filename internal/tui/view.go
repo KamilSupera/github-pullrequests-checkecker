@@ -774,12 +774,7 @@ func groupByRepo(prs []github.PR) []repoGroup {
 // boxes: detail on top, comments below. Total height equals paneH+2
 // so it matches the left pane's outer height.
 func (m Model) renderRightSplit(paneW, paneH int) string {
-	useFull := m.viewingDiff || m.viewingChecks || m.running
-	if !useFull && m.lastReview != nil {
-		if pr, ok := m.currentPR(); ok && pr.URL == m.lastReview.url {
-			useFull = true
-		}
-	}
+	useFull := m.viewingDiff || m.viewingChecks || m.currentRun() != nil || m.currentResult() != nil
 	if useFull {
 		// The full right pane is bright whenever focus is on the right.
 		rc := borderColor
@@ -905,15 +900,13 @@ func (m Model) renderRight() string {
 	if m.viewingChecks {
 		return m.checksVP.View()
 	}
-	if m.running {
-		return m.renderProgress()
+	// Progress and result belong to the PR under the cursor; moving
+	// the cursor to another PR shows that PR's own state.
+	if run := m.currentRun(); run != nil {
+		return m.renderProgress(run)
 	}
-	if m.lastReview != nil {
-		// Show the result only while the cursor is still on the PR
-		// it belongs to; moving the cursor reverts to detail view.
-		if pr, ok := m.currentPR(); ok && pr.URL == m.lastReview.url {
-			return m.renderResultWindow(m.resultH)
-		}
+	if m.currentResult() != nil {
+		return m.renderResultWindow(m.resultH)
 	}
 	return m.renderDetail()
 }
@@ -921,7 +914,11 @@ func (m Model) renderRight() string {
 // renderResultWindow slices the review-result content to fit resultH
 // rows. Last row shows a scroll indicator when content overflows.
 func (m Model) renderResultWindow(h int) string {
-	full := m.renderReviewResult()
+	res := m.currentResult()
+	if res == nil {
+		return ""
+	}
+	full := m.renderReviewResult(res)
 	if full == "" {
 		return ""
 	}
@@ -1290,11 +1287,11 @@ func cleanCommentBody(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func (m Model) renderProgress() string {
+func (m Model) renderProgress(run *reviewRun) string {
 	var b strings.Builder
 	title := lipgloss.NewStyle().Foreground(colMauve).Bold(true).Render("Running review pipeline")
 	b.WriteString(title + " " + m.spinner.View() + "\n\n")
-	for _, s := range m.steps {
+	for _, s := range run.steps {
 		b.WriteString(renderStepRow(m.spinner.View(), s) + "\n")
 	}
 	b.WriteString("\n" + keyCap.Render("q") + " " + hint.Render("cancel pipeline"))
@@ -1330,21 +1327,21 @@ func renderStepRow(spin string, s stepRec) string {
 	return fmt.Sprintf("%s %s %s", icon, stepName, note)
 }
 
-func (m Model) renderReviewResult() string {
-	if m.lastReview.err != nil {
-		return errStyle.Render("Pipeline failed: ") + m.lastReview.err.Error()
+func (m Model) renderReviewResult(res *reviewDoneMsg) string {
+	if res.err != nil {
+		return errStyle.Render("Pipeline failed: ") + res.err.Error()
 	}
 	paneW, _ := paneInnerSize(m.termW, m.termH)
 	bodyW := paneW - 2
 
 	var b strings.Builder
 	header := lipgloss.NewStyle().Foreground(colMauve).Bold(true).Render(
-		fmt.Sprintf("✓ Pending review #%d posted", m.lastReview.reviewID),
+		fmt.Sprintf("✓ Pending review #%d posted", res.reviewID),
 	)
 	b.WriteString(header + "\n")
 	b.WriteString(hint.Render("Open in GitHub to submit/edit.") + "\n\n")
 
-	if s := strings.TrimSpace(m.lastReview.summary); s != "" {
+	if s := strings.TrimSpace(res.summary); s != "" {
 		b.WriteString(repoHeader.Render("◆ Summary") + "\n")
 		for _, line := range wrap(s, bodyW) {
 			b.WriteString(line + "\n")
@@ -1352,18 +1349,18 @@ func (m Model) renderReviewResult() string {
 		b.WriteString("\n")
 	}
 
-	if len(m.lastReview.aspects) > 0 {
+	if len(res.aspects) > 0 {
 		b.WriteString(repoHeader.Render("◆ Aspects checked") + "\n")
-		for _, a := range m.lastReview.aspects {
+		for _, a := range res.aspects {
 			b.WriteString(aspectLine(a, bodyW) + "\n")
 		}
 		b.WriteString("\n")
 	}
 
-	if n := len(m.lastReview.comments); n > 0 {
+	if n := len(res.comments); n > 0 {
 		b.WriteString(repoHeader.Render(fmt.Sprintf("◆ Inline comments (%d)", n)) + "\n")
 		suggestLabel := lipgloss.NewStyle().Foreground(colTeal).Bold(true).Render("↳ fix:")
-		for _, c := range m.lastReview.comments {
+		for _, c := range res.comments {
 			loc := lipgloss.NewStyle().Foreground(colPink).Render(fmt.Sprintf("%s:%d", c.Path, c.Line))
 			sev := severityBadge(c.Severity)
 			b.WriteString(sev + " " + loc + "\n")

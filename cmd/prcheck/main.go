@@ -78,7 +78,7 @@ func run() error {
 		wrappedEmit := func(e pipeline.Event) {
 			emit(e)
 			if program != nil {
-				program.Send(tui.ProgressFromEvent(e))
+				program.Send(tui.ProgressFromEvent(prURL, e))
 			}
 		}
 		deps := pipeline.Deps{
