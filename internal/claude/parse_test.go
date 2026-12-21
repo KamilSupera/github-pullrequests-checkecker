@@ -86,11 +86,14 @@ func TestParseReview_NoJSON_ErrorIncludesOutput(t *testing.T) {
 	}
 }
 
-func TestParseReview_InvalidSeverity(t *testing.T) {
-	raw := `{"summary":"x","comments":[{"path":"a","line":1,"side":"RIGHT","body":"b","severity":"banana"}]}`
-	_, err := ParseReview([]byte(raw))
-	if err == nil {
-		t.Fatal("expected error for invalid severity")
+func TestParseReview_SeverityTolerated(t *testing.T) {
+	raw := `{"summary":"x","comments":[{"path":"a","line":1,"side":"RIGHT","body":"b"},{"path":"a","line":2,"side":"RIGHT","body":"b","severity":" Major "}]}`
+	r, err := ParseReview([]byte(raw))
+	if err != nil {
+		t.Fatalf("missing/odd severity must not fail the review: %v", err)
+	}
+	if r.Comments[0].Severity != "" || r.Comments[1].Severity != "major" {
+		t.Errorf("severities = %q, %q; want \"\", major", r.Comments[0].Severity, r.Comments[1].Severity)
 	}
 }
 
