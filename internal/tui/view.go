@@ -621,7 +621,7 @@ func reviewerLines(pr github.PR, width int, textStyle lipgloss.Style) []string {
 		tokens = append(tokens, g+" "+textStyle.Render(login))
 	}
 	if len(tokens) == 0 {
-		tokens = []string{textStyle.Render("no reviewers")}
+		tokens = []string{textStyle.Render(truncate("no reviewers", maxTok))}
 	}
 
 	var lines []string

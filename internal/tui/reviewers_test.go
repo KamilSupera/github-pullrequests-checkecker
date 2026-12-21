@@ -187,3 +187,11 @@ func TestList_WindowHoldsWhenCursorTurnsAround(t *testing.T) {
 		t.Errorf("window moved on the first k:\nbefore %q\nafter  %q", before, after)
 	}
 }
+
+func TestReviewerLines_NoReviewersFitsNarrowPane(t *testing.T) {
+	for i, l := range reviewerLines(github.PR{Author: "a"}, 19, lipgloss.NewStyle()) {
+		if w := lipgloss.Width(l); w > 19 {
+			t.Errorf("line %d is %d cells wide, limit 19: %q", i, w, l)
+		}
+	}
+}
